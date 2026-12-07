@@ -9,12 +9,41 @@ so the schema is single-sourced here.
 from __future__ import annotations
 
 from datetime import datetime
+from enum import Enum
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from flamejob_core import JobState, Role, TaskState
+
+
+class ArgMode(str, Enum):
+    """How a job's hashcat invocation is composed. Mirrors the Rust ``ArgMode``.
+
+    Added for the v2.7.0 re-run/extend work (Phase 1). ``structured`` is the
+    v2.2.0 baseline behaviour (the port today only emits structured jobs), so it
+    is the ``#[serde(default)]`` value.
+
+    NOTE (mirror): the exact serde wire strings must be confirmed against the Rust
+    ``ArgMode`` rename when the custom-args (``hcargs``) work is actually ported to
+    this repo; ``structured``/``semi_custom``/``full_custom`` follow the port's
+    snake_case convention and are the working assumption until then.
+    """
+
+    STRUCTURED = "structured"
+    SEMI_CUSTOM = "semi_custom"
+    FULL_CUSTOM = "full_custom"
+
+
+class FanoutMode(str, Enum):
+    """Phase-2 fan-out dispatch policy (build plan §2). ``spread`` fans a job out
+    across every free eligible slot at t=0 (the new default); ``single`` keeps the
+    pre-v2.7.0 one-in-flight-chunk behaviour (the opt-out that neutralises the only
+    behavioural break). ``#[serde(default)]`` = ``spread``."""
+
+    SPREAD = "spread"
+    SINGLE = "single"
 
 
 class LoginRequest(BaseModel):
@@ -42,6 +71,19 @@ class JobConfig(BaseModel):
     # replaces it with a server-validated allowlist in Phase 2 (plan §6); the
     # field is kept on the wire for compatibility but must not pass through raw.
     extra_args: list[str] = Field(default_factory=list)
+    # ---- v2.7.0 superset (additive; defaults = Rust #[serde(default)]) ----
+    # Second wordlist for combinator / hybrid (-a 1/6/7). Mirrors the Rust field;
+    # the port's scheduler does not consume it until the custom-args/order_positionals
+    # work lands (see the re-run mirror gap report).
+    wordlist_file_id2: UUID | None = None
+    # Raw custom command for semi/full-custom jobs. Carried for re-run provenance;
+    # validated through hcargs at submit once the port ports that validator.
+    custom_raw: str | None = None
+    # How the invocation is composed; default STRUCTURED = the v2.2.0 baseline.
+    arg_mode: ArgMode = ArgMode.STRUCTURED
+    # Phase-2 fan-out policy hint; default SPREAD. Behavioural only once the
+    # reservoir scheduler wiring lands.
+    fanout: FanoutMode = FanoutMode.SPREAD
 
 
 class JobCreate(BaseModel):
@@ -77,6 +119,9 @@ class JobView(BaseModel):
     pinned_agent_id: UUID | None = None
     pinned_agent: str | None = None
     running_agents: list[str] = Field(default_factory=list)
+    # v2.7.0 lineage (additive, optional): the job this one was re-run/extended
+    # from, so the queue can badge a row "re-run of #N" without a second fetch.
+    parent_job_id: UUID | None = None
 
 
 class JobHistoryView(BaseModel):
@@ -356,6 +401,71 @@ class ApiKeyCreated(BaseModel):
     prefix: str
     key: str
     expires_at: datetime | None = None
+
+
+# ---- v2.7.0 re-run / extend + lineage (Phase 1) ----
+#
+# Wire DTOs mirroring the Rust ``RerunRequest`` / ``RerunResponse`` /
+# ``LineageEntry`` / ``LineageView``. Defaults mirror the Rust ``#[serde(default)]``
+# (override-intent-only — NO field names a target agent/pool/group; the server
+# re-derives eligibility). The HTTP handlers that consume these
+# (``POST /jobs/{id}/rerun``, ``GET /jobs/{id}/lineage``) are deferred until the
+# port has the shared submit core + the ``hcargs`` validator — see the mirror PR's
+# gap report. The pure prefill helpers these feed are in
+# :mod:`flamejob_server.rerun_prefill`.
+
+
+class RerunRequest(BaseModel):
+    """Re-run / extend an existing job. Every field overrides the corresponding
+    part of the parent's persisted config; omitted fields are inherited."""
+
+    attack_mode: int | None = None
+    mask: str | None = None
+    arg_mode: ArgMode | None = None
+    custom_raw: str | None = None
+    wordlist_file_id2: UUID | None = None
+    extra_args: list[str] | None = None
+    # Anti-redundancy: extend a uniform parent mask to this length. If ``mask`` is
+    # also set, ``mask`` wins and no transform runs.
+    extend_to_len: int | None = None
+    # False → length-only mask (no --increment); True → increment-from plan.
+    extend_increment: bool = False
+    name: str | None = None
+    # Compute + return the preview without creating a job (200 instead of 201).
+    preview: bool = False
+    reason: str | None = None
+
+
+class RerunResponse(BaseModel):
+    """Response for ``POST /jobs/{id}/rerun``. ``job`` is the created clone (null on
+    a ``preview`` request); the preview fields are always populated."""
+
+    job: JobView | None = None
+    effective_mask: str | None = None
+    # Preview keyspace of the region this re-run covers, as a decimal string (may be
+    # very large). ``None`` ⇒ indeterminate (custom charset / overflow).
+    new_keyspace_preview: str | None = None
+    provenance: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LineageEntry(BaseModel):
+    """One ancestor in a job's lineage (``GET /jobs/{id}/lineage``), newest first."""
+
+    id: UUID
+    name: str
+    attack_mode: int
+    config_summary: str
+    searched_keyspace: str | None = None
+    parent_job_id: UUID | None = None
+    lineage_kind: str | None = None
+
+
+class LineageView(BaseModel):
+    """Lineage chain for a job: itself first, then each ancestor via parent_job_id."""
+
+    job_id: UUID
+    ancestry: list[LineageEntry] = Field(default_factory=list)
 
 
 # ---- Server-sent events (GET /events), serde tag = "type" ----
