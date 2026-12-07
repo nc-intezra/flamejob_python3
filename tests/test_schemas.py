@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from flamejob_api.agent import AgentMsg, AgentTask, Assign, Hello, Progress, ServerMsg
-from flamejob_api.schemas import JobConfig, JobUpdated, LoginResponse
+from flamejob_api.schemas import ArgMode, FanoutMode, JobConfig, JobUpdated, LoginResponse
 from flamejob_core import JobState, Role
 
 _U = "11111111-2222-3333-4444-555555555555"
@@ -23,6 +23,21 @@ def test_jobconfig_defaults_match_serde() -> None:
     assert cfg.rule_file_ids == []
     assert cfg.extra_args == []
     assert cfg.wordlist_file_id is None
+    # v2.7.0 superset defaults = the Rust #[serde(default)] values.
+    assert cfg.wordlist_file_id2 is None
+    assert cfg.custom_raw is None
+    assert cfg.arg_mode == ArgMode.STRUCTURED
+    assert cfg.fanout == FanoutMode.SPREAD
+
+
+def test_jobconfig_superset_serializes_wire_strings() -> None:
+    cfg = JobConfig(arg_mode=ArgMode.SEMI_CUSTOM, fanout=FanoutMode.SINGLE)
+    dumped = cfg.model_dump(mode="json")
+    assert dumped["arg_mode"] == "semi_custom"
+    assert dumped["fanout"] == "single"
+    # Backward-tolerant: an old-shape body (no superset fields) still validates.
+    old = JobConfig.model_validate({"mask": "?a?a"})
+    assert old.arg_mode == ArgMode.STRUCTURED
 
 
 def test_agentmsg_discriminated_union() -> None:
