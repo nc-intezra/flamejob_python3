@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import socket
 import ssl
 
 import httpx
@@ -12,7 +13,7 @@ from cryptography.x509.oid import NameOID
 
 from flamejob_server.bootstrap import StartupRefused, check_secrets
 from flamejob_server.config import AuthCfg, Config, CryptoCfg, parse_bind
-from flamejob_server.listeners import Listener, dashboard_app
+from flamejob_server.listeners import Listener, _listen, dashboard_app
 from flamejob_server.routes_settings import server_context
 
 
@@ -74,3 +75,10 @@ def test_startup_refuses_public_secret_and_broken_key_file() -> None:
     auth = AuthCfg(jwt_secret="x" * 40)
     with pytest.raises(StartupRefused, match="plaintext_key_file"):
         check_secrets(Config(auth=auth, crypto=CryptoCfg(plaintext_key_file="/nonexistent")))
+
+
+def test_listener_answers_without_delay() -> None:
+    """asyncio sets TCP_NODELAY only on sockets that name TCP; without it a reply waits 40 ms."""
+    sock = _listen("127.0.0.1:0")
+    assert sock.proto == socket.IPPROTO_TCP
+    sock.close()

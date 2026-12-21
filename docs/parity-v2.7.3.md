@@ -2,7 +2,8 @@
 
 Everything not listed here is meant to behave the same. `tools/conformance/` checks that:
 14 pure functions agree on random input, and 216 API calls get the same answer except for
-the ones listed there.
+the ones listed there. 66 routes were also tried without a login and as each role: both
+servers allow and refuse the same ones.
 
 ## Defects of the Rust release, fixed here
 
@@ -50,6 +51,7 @@ From the security audit; decisions recorded in the port plan.
 
 - One leader per database, chosen by a Postgres lock. Further servers on the same database
   answer API calls, refuse agents, and take over if the leader goes.
+- `GET /auth/capabilities` is new: the fixed list of what each role may do. It needs no login.
 - Unknown jobs and files answer 404 where Rust says 202 or 204. Invalid ids and bodies are
   422 with FastAPI's wording.
 - Agents reconnect by themselves, and report cracks as they appear rather than when the chunk

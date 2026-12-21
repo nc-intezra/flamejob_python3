@@ -75,3 +75,20 @@ jobs:
           done
           /tmp/tui/bin/python -c "import flamejob_tui"
           unzip -l dist/*.whl | grep -q flamejob_db/migrations/0017
+
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      FJ_JWT_SECRET: ci-only-0123456789abcdef0123456789abcdef
+      FJ_BOOTSTRAP_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f deploy/docker-compose.yml up --build --detach
+      - name: The API and dashboard answer, and the bootstrap login works
+        run: |
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors localhost:8443/healthz
+          curl -sSf localhost:9443/ | grep -qi flamejob
+          curl -sSf localhost:8443/auth/login -H 'content-type: application/json' \
+            -d "{\"username\": \"superadmin\", \"password\": \"$FJ_BOOTSTRAP_PASSWORD\"}" | grep -q token
+      - if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs

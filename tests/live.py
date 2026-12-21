@@ -176,7 +176,7 @@ class MockAgent:
 
     async def connect(self) -> None:
         self.ws = await websockets.connect(
-            self.live.url.replace("http", "ws") + "/agent/stream"
+            self.live.url.replace("http", "ws") + "/agent/stream", max_size=None
         )
         await self.send(
             type="hello", name=self.name, cert_pem=self.cert, os="linux",
