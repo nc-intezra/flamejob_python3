@@ -18,15 +18,19 @@ from uuid import UUID, uuid4
 import asyncpg
 from fastapi import APIRouter, Depends, Request, status
 
-from flamejob_api.schemas import CrackedHash, HashlistCreate, HashlistView
+from flamejob_api.schemas import (
+    CrackedHash,
+    HashlistCreate,
+    HashlistSensitiveUpdate,
+    HashlistView,
+)
 from flamejob_core import Capability, roles_have
 
 from . import queries
 from .audit import audit
 from .auth import AuthUser
-from .config import Config
-from .crypto import Cipher, key_from_config
-from .deps import get_config, get_pool, require
+from .crypto import Cipher
+from .deps import get_cipher, get_pool, require
 from .errors import BadRequest, Forbidden, NotFound
 
 router = APIRouter(tags=["hashlists"])
@@ -53,9 +57,8 @@ async def list_cracked(
     hashlist_id: UUID,
     _user: object = Depends(require(Capability.VIEW_PLAINTEXT)),
     pool: asyncpg.Pool = Depends(get_pool),
-    cfg: Config = Depends(get_config),
+    cipher: Cipher = Depends(get_cipher),
 ) -> list[CrackedHash]:
-    cipher = Cipher(key_from_config(cfg))
     async with pool.acquire() as conn:
         return await queries.list_cracked(conn, cipher, hashlist_id)
 
@@ -69,16 +72,54 @@ async def create_hashlist(
     hashlist_id = uuid4()
     async with pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO hashlists (id, name, hash_type, created_by) VALUES ($1,$2,$3,$4)",
+            "INSERT INTO hashlists (id, name, hash_type, created_by, sensitive) "
+            "VALUES ($1,$2,$3,$4,$5)",
             hashlist_id,
             body.name,
             body.hash_type,
             user.id,
+            body.sensitive,
         )
     await audit(pool, user.id, "hashlist.create", "hashlist", str(hashlist_id))
     return HashlistView(
-        id=hashlist_id, name=body.name, hash_type=body.hash_type, total=0, cracked=0
+        id=hashlist_id,
+        name=body.name,
+        hash_type=body.hash_type,
+        total=0,
+        cracked=0,
+        sensitive=body.sensitive,
     )
+
+
+@router.put("/hashlists/{hashlist_id}/sensitive")
+async def set_hashlist_sensitive(
+    hashlist_id: UUID,
+    body: HashlistSensitiveUpdate,
+    user: AuthUser = Depends(_ingest),
+    pool: asyncpg.Pool = Depends(get_pool),
+) -> HashlistView:
+    """Bar a hashlist from (or allow it on) rented cloud hardware. As in Rust, anyone
+    who can ingest may change it; both values are audited."""
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE hashlists h SET sensitive = $2 FROM hashlists old "
+            "WHERE h.id = $1 AND old.id = h.id "
+            "RETURNING h.id, h.name, h.hash_type, h.total, h.cracked, h.sensitive, "
+            "old.sensitive AS was",
+            hashlist_id,
+            body.sensitive,
+        )
+    if row is None:
+        raise NotFound("hashlist not found")
+    await audit(
+        pool,
+        user.id,
+        "hashlist.sensitive",
+        "hashlist",
+        str(hashlist_id),
+        detail={"old": row["was"], "new": body.sensitive},
+    )
+    return HashlistView(**{k: v for k, v in row.items() if k != "was"})
 
 
 async def _flush_hashes(
@@ -148,12 +189,19 @@ async def import_hashes(
             cracked,
             hashlist_id,
         )
-        name = await conn.fetchval("SELECT name FROM hashlists WHERE id = $1", hashlist_id)
+        named = await conn.fetchrow(
+            "SELECT name, sensitive FROM hashlists WHERE id = $1", hashlist_id
+        )
     await audit(
         pool, user.id, "hashlist.import", "hashlist", str(hashlist_id), detail={"total": total}
     )
     return HashlistView(
-        id=hashlist_id, name=name, hash_type=row["hash_type"], total=total, cracked=cracked
+        id=hashlist_id,
+        name=named["name"],
+        hash_type=row["hash_type"],
+        total=total,
+        cracked=cracked,
+        sensitive=named["sensitive"],
     )
 
 

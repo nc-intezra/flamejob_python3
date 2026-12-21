@@ -189,7 +189,7 @@ async def test_api_key_create_use_revoke(ctx: tuple[AsyncClient, Config]) -> Non
     c, cfg = ctx
     hdr = _auth(cfg, A, [Role.OPERATOR])
     r = await c.post("/auth/api-keys", json={"name": "ci"}, headers=hdr)
-    assert r.status_code == 201, r.text
+    assert r.status_code == 200, r.text
     created = r.json()
     secret = created["key"]
     assert secret.startswith("fj_")
@@ -219,38 +219,19 @@ async def test_api_key_blank_name_400(ctx: tuple[AsyncClient, Config]) -> None:
 
 # ---- admin / FJ-005 ----
 
-async def test_create_user_fj005_ceiling(ctx: tuple[AsyncClient, Config]) -> None:
+async def test_only_a_superadmin_grants_superadmin(ctx: tuple[AsyncClient, Config]) -> None:
     c, cfg = ctx
     adm = _auth(cfg, ADM, [Role.ADMIN])
-    # Admin may mint an operator (below admin rank).
-    r = await c.post(
-        "/admin/users",
-        json={"username": "newop", "password": "pw-123456", "roles": ["operator"]},
-        headers=adm,
-    )
-    assert r.status_code == 201, r.text
+    sup = _auth(cfg, SUP, [Role.SUPERADMIN])
 
-    # Admin may NOT mint an admin (same rank) or a superadmin (above).
-    r = await c.post(
-        "/admin/users",
-        json={"username": "newadm", "password": "pw-123456", "roles": ["admin"]},
-        headers=adm,
-    )
-    assert r.status_code == 403
-    r = await c.post(
-        "/admin/users",
-        json={"username": "newsup", "password": "pw-123456", "roles": ["superadmin"]},
-        headers=adm,
-    )
-    assert r.status_code == 403
+    async def create(name: str, role: str, as_: dict[str, str]) -> int:
+        body = {"username": name, "password": "pw-123456", "roles": [role]}
+        return (await c.post("/admin/users", json=body, headers=as_)).status_code
 
-    # Superadmin may mint an admin.
-    r = await c.post(
-        "/admin/users",
-        json={"username": "newadm2", "password": "pw-123456", "roles": ["admin"]},
-        headers=_auth(cfg, SUP, [Role.SUPERADMIN]),
-    )
-    assert r.status_code == 201, r.text
+    assert await create("newop", "operator", adm) == 201
+    assert await create("newadm", "admin", adm) == 201
+    assert await create("newsup", "superadmin", adm) == 403
+    assert await create("newsup", "superadmin", sup) == 201
 
 
 async def test_create_user_duplicate_username_400(ctx: tuple[AsyncClient, Config]) -> None:

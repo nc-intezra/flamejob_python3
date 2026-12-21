@@ -9,12 +9,30 @@ so the schema is single-sourced here.
 from __future__ import annotations
 
 from datetime import datetime
+from enum import Enum
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from flamejob_core import JobState, Role, TaskState
+
+
+class ArgMode(str, Enum):
+    """How a job's hashcat arguments were composed. Provenance only: the server
+    always re-derives and re-validates on submit."""
+
+    STRUCTURED = "structured"
+    SEMI_CUSTOM = "semi_custom"
+    FULL_CUSTOM = "full_custom"
+
+
+class FanoutMode(str, Enum):
+    """``spread`` (default) draws a chunk onto every free eligible slot at once;
+    ``single`` keeps at most one chunk of the job in flight."""
+
+    SPREAD = "spread"
+    SINGLE = "single"
 
 
 class LoginRequest(BaseModel):
@@ -34,14 +52,24 @@ class MeResponse(BaseModel):
     roles: list[Role]
 
 
+class JobBurstPolicy(BaseModel):
+    """Per-job cloud-burst policy (``POST /jobs/{id}/scale``)."""
+
+    pool_id: UUID
+    max_instances: int
+    max_spend: float  # whole currency units; 0 = no budget = no burst
+
+
 class JobConfig(BaseModel):
     wordlist_file_id: UUID | None = None
+    wordlist_file_id2: UUID | None = None  # right-hand dictionary for -a 1
     rule_file_ids: list[UUID] = Field(default_factory=list)
     mask: str | None = None
-    # FJ-004: in the Rust server this reaches the hashcat argv verbatim. The port
-    # replaces it with a server-validated allowlist in Phase 2 (plan §6); the
-    # field is kept on the wire for compatibility but must not pass through raw.
-    extra_args: list[str] = Field(default_factory=list)
+    extra_args: list[str] = Field(default_factory=list)  # validated by hcargs (FJ-004)
+    custom_raw: str | None = None  # the custom command as typed, for audit/re-edit
+    arg_mode: ArgMode = ArgMode.STRUCTURED
+    fanout: FanoutMode = FanoutMode.SPREAD
+    burst: JobBurstPolicy | None = None
 
 
 class JobCreate(BaseModel):
@@ -50,6 +78,42 @@ class JobCreate(BaseModel):
     attack_mode: int
     priority: int | None = None
     config: JobConfig
+
+
+class ArgValidateRequest(BaseModel):
+    raw: str
+    attack_mode: int
+    mode: ArgMode = ArgMode.SEMI_CUSTOM
+    hashlist_id: UUID | None = None
+
+
+class ResolvedResource(BaseModel):
+    raw: str
+    file_id: UUID | None = None
+    status: str  # resolved | ambiguous | not_found | wrong_kind
+
+
+class DerivedConfig(BaseModel):
+    attack_mode: int
+    hash_type: int | None = None
+    wordlist: ResolvedResource | None = None
+    wordlist2: ResolvedResource | None = None
+    rules: list[ResolvedResource]
+    mask: str | None = None
+
+
+class ArgDiagnostic(BaseModel):
+    index: int
+    token: str
+    reason: str
+
+
+class ArgValidateResponse(BaseModel):
+    ok: bool
+    normalized: list[str]
+    effective_preview: list[str]
+    errors: list[ArgDiagnostic]
+    derived: DerivedConfig | None = None
 
 
 class PatchJob(BaseModel):
@@ -77,6 +141,9 @@ class JobView(BaseModel):
     pinned_agent_id: UUID | None = None
     pinned_agent: str | None = None
     running_agents: list[str] = Field(default_factory=list)
+    # v2.7.0 lineage (additive, optional): the job this one was re-run/extended
+    # from, so the queue can badge a row "re-run of #N" without a second fetch.
+    parent_job_id: UUID | None = None
 
 
 class JobHistoryView(BaseModel):
@@ -105,6 +172,7 @@ class TaskView(BaseModel):
 class HashlistCreate(BaseModel):
     name: str
     hash_type: int
+    sensitive: bool = False
 
 
 class HashlistView(BaseModel):
@@ -113,6 +181,12 @@ class HashlistView(BaseModel):
     hash_type: int
     total: int
     cracked: int
+    # A sensitive hashlist never runs on rented (cloud) hardware.
+    sensitive: bool = False
+
+
+class HashlistSensitiveUpdate(BaseModel):
+    sensitive: bool
 
 
 class CrackedHash(BaseModel):
@@ -136,6 +210,27 @@ class StorageUsageView(BaseModel):
     disk_total_bytes: int
     disk_available_bytes: int
     path: str
+
+
+class CloudPoolStatusView(BaseModel):
+    name: str
+    provider: str
+    agent_pool: str
+    min: int
+    max: int
+    owned: int
+    running: int
+    pending: int
+    free: int
+    last_action: str | None = None
+    last_action_count: int | None = None
+    last_action_at: int | None = None
+
+
+class CloudStatusView(BaseModel):
+    enabled: bool
+    poll_secs: int
+    pools: list[CloudPoolStatusView]
 
 
 class UserCreate(BaseModel):
@@ -284,6 +379,47 @@ class PreemptRequest(BaseModel):
     force: bool = False
 
 
+class ScaleRequest(BaseModel):
+    add_local: bool | None = None
+    burst: JobBurstPolicy | None = None
+    reason: str | None = None
+
+
+class ScaleResponse(BaseModel):
+    job_id: UUID
+    widened_local: bool
+    burst: JobBurstPolicy | None = None
+
+
+class DiagnosisEntry(BaseModel):
+    code: str
+    title: str
+    cause: str
+    fixes: list[str]
+
+
+class ChunkFailure(BaseModel):
+    task_id: UUID
+    keyspace_offset: int
+    keyspace_len: int
+    state: TaskState
+    failures: int
+    agent: str | None = None
+    error: str
+    updated_at: datetime
+
+
+class JobDiagnosis(BaseModel):
+    job_id: UUID
+    name: str
+    state: JobState
+    archived: bool
+    error: str | None = None
+    finished_at: datetime | None = None
+    chunks: list[ChunkFailure]
+    diagnoses: list[DiagnosisEntry]
+
+
 class GroupQuotaEntry(BaseModel):
     group_sid: str
     weight: int
@@ -356,6 +492,64 @@ class ApiKeyCreated(BaseModel):
     prefix: str
     key: str
     expires_at: datetime | None = None
+
+
+# ---- re-run / extend + lineage ----
+
+
+class RerunRequest(BaseModel):
+    """Re-run / extend an existing job. Every field overrides the corresponding
+    part of the parent's persisted config; omitted fields are inherited."""
+
+    attack_mode: int | None = None
+    mask: str | None = None
+    arg_mode: ArgMode | None = None
+    custom_raw: str | None = None
+    wordlist_file_id: UUID | None = None
+    wordlist_file_id2: UUID | None = None
+    extra_args: list[str] | None = None
+    # Anti-redundancy: extend a uniform parent mask to this length. If ``mask`` is
+    # also set, ``mask`` wins and no transform runs.
+    extend_to_len: int | None = None
+    # False → length-only mask (no --increment); True → increment-from plan.
+    extend_increment: bool = False
+    name: str | None = None
+    # Compute + return the preview without creating a job (200 instead of 201).
+    preview: bool = False
+    reason: str | None = None
+
+
+class RerunResponse(BaseModel):
+    """Response for ``POST /jobs/{id}/rerun``. ``job`` is the created clone (null on
+    a ``preview`` request); the preview fields are always populated."""
+
+    job: JobView | None = None
+    effective_mask: str | None = None
+    # Preview keyspace of the region this re-run covers, as a decimal string (may be
+    # very large). ``None`` ⇒ indeterminate (custom charset / overflow).
+    new_keyspace_preview: str | None = None
+    provenance: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LineageEntry(BaseModel):
+    """One ancestor in a job's lineage (``GET /jobs/{id}/lineage``), newest first."""
+
+    id: UUID
+    name: str
+    attack_mode: int
+    config_summary: str
+    searched_keyspace: str | None = None
+    parent_job_id: UUID | None = None
+    lineage_kind: str | None = None
+
+
+class LineageView(BaseModel):
+    """A job first, then each ancestor; plus the jobs re-run directly from it."""
+
+    job_id: UUID
+    ancestry: list[LineageEntry] = Field(default_factory=list)
+    children: list[LineageEntry] = Field(default_factory=list)
 
 
 # ---- Server-sent events (GET /events), serde tag = "type" ----

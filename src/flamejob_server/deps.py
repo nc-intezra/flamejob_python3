@@ -20,7 +20,10 @@ from flamejob_core import Capability
 from . import queries
 from .auth import AuthUser, api_key_hash, decode_token
 from .config import Config
+from .crypto import Cipher
 from .errors import Forbidden, Unauthorized
+from .hub import AgentHub
+from .submit import Submitter
 
 
 def get_pool(request: Request) -> asyncpg.Pool:
@@ -29,6 +32,19 @@ def get_pool(request: Request) -> asyncpg.Pool:
 
 def get_config(request: Request) -> Config:
     return cast(Config, request.app.state.cfg)
+
+
+def get_cipher(request: Request) -> Cipher:
+    return cast(Cipher, request.app.state.cipher)
+
+
+def get_hub(request: Request) -> AgentHub:
+    return cast(AgentHub, request.app.state.hub)
+
+
+def get_submitter(request: Request) -> Submitter:
+    state = request.app.state
+    return Submitter(pool=state.pool, hub=state.hub, events=state.events)
 
 
 def _bearer(request: Request) -> str:

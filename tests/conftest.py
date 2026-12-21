@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 
+import asyncpg
 import pytest
 
+from flamejob_db import apply
 from flamejob_server.config import AuthCfg, Config
+from helpers import swap_db
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "interop" / "fixtures" / "rust_fixtures.json"
 _DEFAULT_RUST_BIN = (
@@ -41,3 +46,21 @@ def rust_verifier() -> str:
     if not Path(path).is_file():
         pytest.skip(f"rust verifier binary not available at {path}")
     return path
+
+
+@pytest.fixture
+async def pg_dsn() -> AsyncIterator[str]:
+    """A throwaway, migrated database."""
+    dsn = os.environ.get("FLAMEJOB_TEST_DSN")
+    if not dsn:
+        pytest.skip("FLAMEJOB_TEST_DSN not set")
+    name = f"flamejob_t_{uuid.uuid4().hex[:12]}"
+    admin = await asyncpg.connect(dsn=swap_db(dsn, "postgres"))
+    await admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        async with asyncpg.create_pool(dsn=swap_db(dsn, name), min_size=1) as pool:
+            await apply(pool)
+        yield swap_db(dsn, name)
+    finally:
+        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await admin.close()

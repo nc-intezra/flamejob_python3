@@ -1,6 +1,6 @@
 [project]
 name = "flamejob"
-version = "0.0.1"
+version = "2.7.3"
 description = "flamejob — distributed hashcat job queue (Python 3.10+ port of nc-intezra/flamejob, Rust v2.2.0)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,6 +24,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "mypy>=1.9",
+    "types-psutil",
     "ruff>=0.4",
     "httpx>=0.27",
     "testcontainers[postgres]>=4.0",
@@ -61,20 +62,22 @@ extend-immutable-calls = [
     "fastapi.Security",
     "fastapi.File",
     "fastapi.Form",
+    "flamejob_server.deps.require",
+    "flamejob_server.deps.require_any",
 ]
 # S101 (assert) and test-only subprocess/hardcoded-literal lints are fine in
 # tests; keep SQL-injection lint (S608) loud everywhere.
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607"]
+"tests/**" = ["ASYNC110", "ASYNC240", "S101", "S104", "S105", "S106", "S108", "S603", "S607"]
 
 [tool.mypy]
 python_version = "3.10"
 strict = true
-packages = ["flamejob_core", "flamejob_api", "flamejob_db", "flamejob_server"]
+packages = ["flamejob_core", "flamejob_api", "flamejob_db", "flamejob_runner", "flamejob_server"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*"]
+module = ["asyncpg", "asyncpg.*", "ldap3", "ldap3.*", "pynvml", "python_multipart.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

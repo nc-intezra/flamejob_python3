@@ -29,6 +29,7 @@ from flamejob_core import Capability, Role, roles_have
 from .config import Config
 
 _ALG = "HS256"
+_LEEWAY_SECS = 60  # jsonwebtoken's Validation::new default; PyJWT's is 0
 
 _PH = PasswordHasher(
     time_cost=2,
@@ -84,7 +85,7 @@ def decode_token(cfg: Config, token: str) -> AuthUser:
 
     Raises ``jwt.InvalidTokenError`` (incl. expiry) on any failure.
     """
-    data = jwt.decode(token, cfg.auth.jwt_secret, algorithms=[_ALG])
+    data = jwt.decode(token, cfg.auth.jwt_secret, algorithms=[_ALG], leeway=_LEEWAY_SECS)
     claims = Claims.model_validate(data)
     return AuthUser(id=claims.sub, username=claims.username, roles=claims.roles)
 

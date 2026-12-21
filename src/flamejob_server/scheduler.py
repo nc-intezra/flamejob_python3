@@ -1,9 +1,18 @@
-"""Scheduler primitives. Port of the pure parts of ``scheduler.rs``.
+"""The scheduler: admit jobs, hand their keyspace out in chunks, drive each chunk to an
+end state, and finish the job. Port of ``scheduler.rs`` (v2.7.3).
 
-Phase 2b-1 lands the pure, unit-tested helpers: keyspace chunk planning and the
-EMA ETA projector. The stateful ``Scheduler`` class — the tick loop,
-``fill_fleet``/``claim_and_start``/``consume`` that drive the hub and transition
-job/task state — is Phase 2b-2 and will extend this module.
+On the agent fleet a job's keyspace ``[0, K)`` is a *reservoir*: each pass draws a
+target-duration chunk onto every free eligible slot (fair-share decides whose turn it
+is), and when the reservoir is dry an idle agent may re-search the tail of a straggler.
+On a single box the keyspace is pre-split and a pending chunk fills each free slot.
+
+Three behaviours deliberately differ from Rust v2.7.3, where each was reproduced as a
+defect (see ``docs/parity-v2.7.3.md``):
+
+- a job is finished only once its whole keyspace has been handed out;
+- a straggler is cancelled only after it reaches the point its helper started from, and
+  a cancelled loser is not treated as a failed chunk;
+- a stopped chunk keeps its last progress, so preemption resumes where it stopped.
 """
 
 from __future__ import annotations
@@ -13,20 +22,47 @@ import contextlib
 import json
 import logging
 import math
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
 
-from flamejob_api.agent import AgentTask, Assign
-from flamejob_api.schemas import JobConfig
-from flamejob_core import TaskState
+from flamejob_api.schemas import (
+    Event,
+    FanoutMode,
+    HashCracked,
+    JobConfig,
+    JobUpdated,
+    TaskUpdated,
+)
+from flamejob_core import JobState, StatusSink, TaskState, order_positionals, redact_error
+from flamejob_runner import LocalRunner
 
 from . import fairness, preempt
+from .backends import Backend, FleetBackend, JobInputs, LocalBackend, SizingUnavailable
+from .cloud import plan as cloud_plan
 from .config import Config
 from .crypto import Cipher
-from .hub import AgentHub, StatusSink
+from .events import EventBus
+from .fill_plan import (
+    Assignment,
+    JobSlot,
+    Sizing,
+    TaskRow,
+    pick_rate,
+    plan_fill_pass,
+    reservoir_from_rows,
+)
+from .hub import AgentHub
+from .ingest import store_plains
+from .metrics import Metrics
+from .preempt import MIN_RUN_SECS, SHIELD_FRAC
+from .rerun_prefill import ATTACK_INPUTS, exclude_agents
+from .reservoir import KeyRange, Reservoir, ceil_div, chunk_len
 
 # EMA weight for a fresh rate sample (vs. the retained smoothed rate).
 ETA_EMA_ALPHA = 0.4
@@ -34,6 +70,9 @@ ETA_EMA_ALPHA = 0.4
 ETA_MIN_DT_SECS = 0.75
 # A gap longer than this (seconds) is a discontinuity (pause/resume, restart).
 ETA_RESET_SECS = 20
+# Unanswered or empty keyspace probes before a job is failed.
+MAX_SIZING_FAILURES = 3
+_TICK_SECS = 2.0
 
 _log = logging.getLogger("flamejob.scheduler")
 
@@ -83,19 +122,16 @@ def project_eta(
     return rate, remaining
 
 
-_TERMINAL_JOB = ("completed", "exhausted", "cancelled", "error")
+def chunk_failure_message(attempts: int, reason: str) -> str:
+    """The job error when a chunk fails on every attempt. Keeps the old leading phrase
+    so existing searches and alerts still match."""
+    plural = "" if attempts == 1 else "s"
+    return f"chunk failed after retries ({attempts} attempt{plural}); last error: {reason}"
 
 
-@dataclass
-class JobInputs:
-    hash_type: int
-    attack_mode: int
-    hashes: list[str]
-    mask: str | None
-    wordlist_id: UUID | None
-    rule_ids: list[UUID]
-    extra_args: list[str]
-    total_keyspace: int
+def should_requeue(waiting: bool, failures_so_far: int) -> bool:
+    """Whether a job that could not be sized goes back in the queue (else it fails)."""
+    return waiting or failures_so_far < MAX_SIZING_FAILURES
 
 
 @dataclass
@@ -105,19 +141,9 @@ class _EtaState:
     rate: float
 
 
-def _task_state_str(s: TaskState) -> str:
-    return s.value
-
-
 class Scheduler:
-    """The control-plane brain: admit jobs, chunk them, fill the fleet via the
-    hub under fair-share, and drive chunks to terminal state. Port of the remote
-    path of scheduler.rs. Exactly one per database (the singular brain).
-
-    asyncio note: the Rust ``Mutex``-guarded maps become plain dicts — asyncio is
-    single-threaded, so dict mutations between awaits are atomic; the locks were
-    for tokio's multi-thread runtime.
-    """
+    """Exactly one per database. asyncio is single-threaded, so the Rust server's
+    mutex-guarded maps are plain dicts: a mutation between awaits is atomic."""
 
     def __init__(
         self,
@@ -125,22 +151,50 @@ class Scheduler:
         cfg: Config,
         hub: AgentHub,
         cipher: Cipher,
+        *,
+        events: EventBus | None = None,
+        metrics: Metrics | None = None,
+        burst_demand: dict[UUID, int] | None = None,
+        backend: Backend | None = None,
     ) -> None:
         self._pool = pool
         self._cfg = cfg
         self._hub = hub
         self._cipher = cipher
-        self._chunk_size = cfg.scheduler.chunk_size
-        self._max_chunks = max(cfg.scheduler.max_chunks, 1)
-        self._max_concurrent_jobs = cfg.scheduler.max_concurrent_jobs
+        self._data_dir = Path(cfg.hashcat.data_dir).absolute()
+        self._events = events or EventBus()
+        self._metrics = metrics
+        # agent pool id -> extra cloud instances wanted; read by the cloud autoscaler.
+        self._burst_demand = burst_demand if burst_demand is not None else {}
+        sc = cfg.scheduler
+        self._backend: Backend = backend or (
+            FleetBackend(hub)
+            if sc.runner == "remote"
+            else LocalBackend(
+                LocalRunner(
+                    cfg.hashcat.binary,
+                    cfg.hashcat.workload,
+                    cfg.hashcat.data_dir,
+                    sc.local_parallelism,
+                )
+            )
+        )
         self._max_retries = 2
-        self._keyspace_timeout = 20.0
+        min_len = max(sc.chunk_min_len, 1)
+        self._sizing = Sizing(
+            target_secs=max(sc.target_secs, 1),
+            min_len=min_len,
+            max_len=max(sc.chunk_max_len, min_len),
+        )
 
         self._inflight: dict[UUID, UUID] = {}  # task_id -> job_id
         self._inputs: dict[UUID, JobInputs] = {}  # job_id -> inputs
         self._progress: dict[UUID, tuple[float, int]] = {}  # task_id -> (progress, speed)
         self._eta: dict[UUID, _EtaState] = {}  # job_id -> ETA state
         self._retries: dict[UUID, int] = {}  # task_id -> attempts
+        self._sizing_failures: dict[UUID, int] = {}  # job_id -> failed probes
+        self._reslice_at: dict[UUID, datetime] = {}  # job_id -> last speculative carve
+        self._retired: set[UUID] = set()  # overlap losers whose stream is still closing
         self._consumers: set[asyncio.Task[None]] = set()
         self._run_task: asyncio.Task[None] | None = None
 
@@ -158,83 +212,103 @@ class Scheduler:
             self._run_task = None
         for t in list(self._consumers):
             t.cancel()
+        await asyncio.gather(*self._consumers, return_exceptions=True)
+        await self._backend.close()
 
     async def _run(self) -> None:
         while True:
+            self._hub.wake.clear()
             try:
                 await self.tick()
             except Exception:
                 _log.warning("scheduler tick failed", exc_info=True)
-            await asyncio.sleep(2)
+            # Wake on the next free-slot or submit event; the timeout is a backstop.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._hub.wake.wait(), _TICK_SECS)
 
     async def tick(self) -> None:
-        # 1) Reconcile cancel/pause against in-flight chunks.
         for job_id in self._inflight_jobs():
-            st = await self._job_state(job_id)
-            if st in ("cancelled", "paused"):
+            if await self._job_state(job_id) in ("cancelled", "paused"):
                 await self._cancel_inflight_for(job_id)
-        # 2) Backstop: finalize running jobs whose chunks are all terminal.
         await self._finalize_completed_jobs()
-        # 3) Restart recovery: re-queue running jobs whose in-memory inputs are gone.
         await self._requeue_orphaned_running()
-        # 4) Preemption handoff: resume preempt-requeued jobs from their durable
-        #    keyspace offset once their chunks have stopped.
         await self._resume_preempted_jobs()
         await self._promote_queued_jobs()
         await self._fill_fleet()
+        await self._publish_burst_demand()
+        await self._refresh_metrics()
 
-    # ---- restart recovery + preemption handoff (Phase 2d) ----
+    # ---- database shorthands ----
+
+    async def _exec(self, sql: str, *args: object) -> str:
+        async with self._pool.acquire() as conn:
+            return str(await conn.execute(sql, *args))
+
+    async def _rows(self, sql: str, *args: object) -> list[asyncpg.Record]:
+        async with self._pool.acquire() as conn:
+            return list(await conn.fetch(sql, *args))
+
+    async def _val(self, sql: str, *args: object) -> Any:
+        async with self._pool.acquire() as conn:
+            return await conn.fetchval(sql, *args)
+
+    def _publish(self, event: Event) -> None:
+        self._events.publish(event)
+
+    # ---- restart recovery + preemption handoff ----
 
     async def _requeue_orphaned_running(self) -> None:
-        """Re-queue running jobs whose shared inputs are missing from memory (a
-        restart mid-job); ``_promote``/``_launch`` then rebuilds their chunk set."""
-        async with self._pool.acquire() as conn:
-            ids = [
-                r["id"]
-                for r in await conn.fetch(
-                    "SELECT j.id FROM jobs j WHERE j.state = 'running' "
-                    "AND EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
-                    "AND t.state IN ('pending','running'))"
-                )
-            ]
-        for job_id in ids:
-            if job_id in self._inputs:
-                continue
-            async with self._pool.acquire() as conn:
-                await conn.execute("UPDATE jobs SET state = 'queued' WHERE id = $1", job_id)
+        """Re-queue running jobs whose in-memory inputs are gone (a restart mid-job)."""
+        for r in await self._rows(
+            "SELECT j.id FROM jobs j WHERE j.state = 'running' "
+            "AND EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
+            "AND t.state IN ('pending','running'))"
+        ):
+            if r["id"] not in self._inputs:
+                await self._exec("UPDATE jobs SET state = 'queued' WHERE id = $1", r["id"])
 
     async def _resume_preempted_jobs(self) -> None:
-        """Resume preempt-requeued jobs that have fully stopped: split each stopped
-        chunk's unfinished keyspace at its last progress offset and re-dispatch the
-        remainder on the (possibly new) pool — the handoff a whole-job restart
-        can't do. Rebuilds inputs WITHOUT re-planning chunks (which would wipe the
-        split), then flips back to running."""
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT j.id, j.hashlist_id, j.attack_mode, j.config FROM jobs j "
-                "WHERE j.preempt_state = 'requeued' AND j.state = 'paused' "
-                "AND (j.resume_after IS NULL OR j.resume_after <= now()) "
-                "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
-                "AND t.state = 'running')"
-            )
+        """Resume preempt-requeued jobs that have fully stopped: split each stopped chunk
+        at its last progress and re-dispatch the remainder, possibly to a new pool. The
+        chunks are not re-planned, which would wipe the split."""
+        rows = await self._rows(
+            "SELECT j.id, j.hashlist_id, j.attack_mode, j.config FROM jobs j "
+            "WHERE j.preempt_state = 'requeued' AND j.state = 'paused' "
+            "AND (j.resume_after IS NULL OR j.resume_after <= now()) "
+            "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
+            "AND t.state = 'running')"
+        )
         for row in rows:
             job_id = row["id"]
             if self._inflight_count_for(job_id) > 0:
-                continue  # an in-flight handle isn't torn down yet; wait a tick
-            async with self._pool.acquire() as conn:
+                continue  # still stopping; wait a tick
+            try:
+                # Before the split: a job that can't be sized yet stays untouched.
+                inputs = await self._prepare_inputs(
+                    job_id, row["hashlist_id"], row["attack_mode"], row["config"]
+                )
+            except SizingUnavailable as exc:
+                _log.debug("preempt-resume %s: %s", job_id, exc)
+                continue
+            except Exception:
+                _log.exception("preempt-resume %s: failed to rebuild inputs", job_id)
+                continue
+            async with self._pool.acquire() as conn, conn.transaction():
                 tasks = await conn.fetch(
                     "SELECT id, keyspace_offset, keyspace_len, progress FROM tasks "
                     "WHERE job_id = $1 AND state = 'paused'",
                     job_id,
                 )
-            for t in tasks:
-                noff, nlen = preempt.remaining_window(
-                    t["keyspace_offset"], t["keyspace_len"], t["progress"]
-                )
-                if t["keyspace_len"] > 0 and nlen <= 0:
-                    await self._set_task(t["id"], "done")
-                else:
-                    async with self._pool.acquire() as conn:
+                for t in tasks:
+                    off, length = t["keyspace_offset"], t["keyspace_len"]
+                    noff, nlen = preempt.remaining_window(off, length, t["progress"])
+                    if length > 0 and nlen <= 0:
+                        await conn.execute(
+                            "UPDATE tasks SET state = 'done', progress = 1, updated_at = now() "
+                            "WHERE id = $1",
+                            t["id"],
+                        )
+                    else:
                         await conn.execute(
                             "UPDATE tasks SET keyspace_offset = $2, keyspace_len = $3, "
                             "state = 'pending', progress = 0 WHERE id = $1",
@@ -242,325 +316,633 @@ class Scheduler:
                             noff,
                             nlen,
                         )
-            # Rebuild inputs (hash set + keyspace probe) WITHOUT re-planning.
-            try:
-                inputs = await self._prepare_inputs(
-                    job_id, row["hashlist_id"], row["attack_mode"], row["config"]
-                )
-            except Exception:
-                _log.warning("preempt-resume: failed to rebuild inputs", exc_info=True)
-                continue
-            self._inputs[job_id] = inputs
-            async with self._pool.acquire() as conn:
                 await conn.execute(
                     "UPDATE jobs SET state = 'running', preempt_state = NULL, "
                     "est_completion = NULL WHERE id = $1",
                     job_id,
                 )
+            self._inputs[job_id] = inputs
+            self._publish(JobUpdated(job_id=job_id, state=JobState.RUNNING))
+            _log.info("preempted job %s resumed", job_id)
 
     # ---- admission ----
 
     async def _promote_queued_jobs(self) -> None:
+        limit = self._cfg.scheduler.max_concurrent_jobs  # 0 = unlimited
         while True:
-            if self._max_concurrent_jobs > 0:
-                async with self._pool.acquire() as conn:
-                    active = await conn.fetchval(
-                        "SELECT count(*) FROM jobs WHERE state IN ('assigned','running')"
-                    )
-                if active and active >= self._max_concurrent_jobs:
+            if limit > 0:
+                active = await self._val(
+                    "SELECT count(*) FROM jobs WHERE state IN ('assigned','running')"
+                )
+                if active >= limit:
                     break
             if not await self._claim_and_start():
                 break
 
     async def _claim_and_start(self) -> bool:
-        async with self._pool.acquire() as conn:
-            async with conn.transaction():
-                row = await conn.fetchrow(
-                    "SELECT id, hashlist_id, attack_mode, config FROM jobs "
-                    "WHERE state = 'queued' "
-                    "ORDER BY COALESCE(priority_override, priority), created_at "
-                    "FOR UPDATE SKIP LOCKED LIMIT 1"
-                )
-                if row is None:
-                    return False
-                await conn.execute("UPDATE jobs SET state = 'assigned' WHERE id = $1", row["id"])
+        # A fleet job is sized by asking a free agent. With none free, leave the queue
+        # alone; the next free-slot event wakes the loop.
+        if self._backend.remote and not any((await self._hub.free_slots_by_agent()).values()):
+            return False
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT id, hashlist_id, attack_mode, config FROM jobs "
+                "WHERE state = 'queued' "
+                "ORDER BY COALESCE(priority_override, priority), created_at "
+                "FOR UPDATE SKIP LOCKED LIMIT 1"
+            )
+            if row is None:
+                return False
+            await conn.execute("UPDATE jobs SET state = 'assigned' WHERE id = $1", row["id"])
         job_id = row["id"]
         try:
             await self._launch(job_id, row["hashlist_id"], row["attack_mode"], row["config"])
-        except Exception as exc:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    "UPDATE jobs SET state = 'error', error = $2, finished_at = now() "
-                    "WHERE id = $1",
+            return True
+        except SizingUnavailable as exc:
+            failures = self._sizing_failures.get(job_id, 0) + (0 if exc.waiting else 1)
+            self._sizing_failures[job_id] = failures
+            if should_requeue(exc.waiting, failures):
+                _log.warning("job %s not sized yet (%s); back to the queue", job_id, exc.reason)
+                await self._exec(
+                    "UPDATE jobs SET state = 'queued' WHERE id = $1 AND state = 'assigned'",
                     job_id,
-                    str(exc),
                 )
-            await self._cleanup(job_id)
+                self._cleanup(job_id)
+                return False  # stop promoting for this pass; retry on the next
+            error = str(exc)
+        except Exception as exc:
+            _log.exception("failed to launch job %s", job_id)
+            error = str(exc) or type(exc).__name__
+        self._sizing_failures.pop(job_id, None)
+        await self._set_job_terminal(job_id, "error", redact_error(error))
         return True
 
     async def _launch(
         self, job_id: UUID, hashlist_id: UUID, attack_mode: int, config: object
     ) -> None:
+        total, cracked = await self._counts(job_id)
+        if total > 0 and cracked >= total:
+            await self._set_job_terminal(job_id, "completed")  # nothing left to find
+            return
         inputs = await self._prepare_inputs(job_id, hashlist_id, attack_mode, config)
-        chunks = plan_chunks(inputs.total_keyspace, self._chunk_size, self._max_chunks)
-        async with self._pool.acquire() as conn:
+        sc = self._cfg.scheduler
+        async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute("DELETE FROM tasks WHERE job_id = $1", job_id)
-            for off, length in chunks:
-                await conn.execute(
+            if not self._backend.remote:
+                await conn.executemany(
                     "INSERT INTO tasks "
                     "(id, job_id, runner_id, keyspace_offset, keyspace_len, state) "
                     "VALUES ($1, $2, 'local', $3, $4, 'pending')",
-                    uuid4(),
-                    job_id,
-                    off,
-                    length,
+                    [
+                        (uuid4(), job_id, off, length)
+                        for off, length in plan_chunks(
+                            inputs.total_keyspace, sc.chunk_size, max(sc.max_chunks, 1)
+                        )
+                    ],
                 )
-            await conn.execute(
-                "UPDATE jobs SET state = 'running', started_at = now() WHERE id = $1", job_id
+            # Only from 'assigned': a cancel that arrived while sizing must win.
+            started = await conn.execute(
+                "UPDATE jobs SET state = 'running', started_at = now() "
+                "WHERE id = $1 AND state = 'assigned'",
+                job_id,
             )
+        self._sizing_failures.pop(job_id, None)
+        if started != "UPDATE 1":
+            return
         self._inputs[job_id] = inputs
+        self._publish(JobUpdated(job_id=job_id, state=JobState.RUNNING))
+        _log.info("job %s admitted, keyspace %d", job_id, inputs.total_keyspace)
 
     async def _prepare_inputs(
         self, job_id: UUID, hashlist_id: UUID, attack_mode: int, config: object
     ) -> JobInputs:
         data = json.loads(config) if isinstance(config, str) else config
         jc = JobConfig.model_validate(data or {})
-        async with self._pool.acquire() as conn:
-            hash_type = await conn.fetchval(
-                "SELECT hash_type FROM hashlists WHERE id = $1", hashlist_id
-            )
-            rows = await conn.fetch(
-                "SELECT hash, salt FROM hashes WHERE hashlist_id = $1", hashlist_id
-            )
+        hash_type = await self._val("SELECT hash_type FROM hashlists WHERE id = $1", hashlist_id)
+        if hash_type is None:
+            raise ValueError("the job's hashlist no longer exists")
+        # Solved hashes are left out: they would only slow the run.
+        rows = await self._rows(
+            "SELECT hash, salt FROM hashes WHERE hashlist_id = $1 AND plain IS NULL",
+            hashlist_id,
+        )
         hashes = [f"{r['hash']}:{r['salt']}" if r["salt"] else r["hash"] for r in rows]
-        if jc.mask is None and jc.wordlist_file_id is None:
-            raise ValueError("job has neither wordlist nor mask")
+
+        async def path_of(kind: str, file_id: UUID) -> str:
+            path = await self._val("SELECT path FROM files WHERE id = $1", file_id)
+            if path is None:
+                raise ValueError(f"{kind} file {file_id} not found")
+            return str(path)
+
+        w1, w2, uses_mask = ATTACK_INPUTS.get(attack_mode, (True, False, False))
+        wl1 = jc.wordlist_file_id if w1 else None
+        wl2 = jc.wordlist_file_id2 if w2 else None
+        mask = jc.mask if uses_mask else None
+        primary, secondary = order_positionals(
+            attack_mode,
+            await path_of("wordlist", wl1) if wl1 is not None else None,
+            await path_of("wordlist", wl2) if wl2 is not None else None,
+            mask,
+        )
+        if primary is None:
+            raise ValueError("job has no primary input (wordlist or mask)")
+        if attack_mode in (1, 6, 7) and secondary is None:
+            raise ValueError(
+                f"attack mode {attack_mode} needs a second input (combinator/hybrid)"
+            )
         inputs = JobInputs(
             hash_type=hash_type,
             attack_mode=attack_mode,
             hashes=hashes,
-            mask=jc.mask,
-            wordlist_id=jc.wordlist_file_id,
+            mask=mask,
+            wordlist_id=wl1,
+            wordlist2_id=wl2,
             rule_ids=list(jc.rule_file_ids),
+            primary=primary,
+            secondary=secondary,
+            # A deleted rule file fails the job: running without it would report the
+            # keyspace as searched when the rules were never applied.
+            rule_paths=[await path_of("rule", r) for r in jc.rule_file_ids],
             extra_args=list(jc.extra_args),
-            total_keyspace=0,
         )
-        inputs.total_keyspace = await self._probe_keyspace(inputs)
+        if not self._backend.remote:
+            hash_file = self._data_dir / "jobs" / f"{job_id}.hashes"
+            await asyncio.to_thread(_write_lines, hash_file, hashes)
+            inputs.hash_file = str(hash_file)
+        inputs.total_keyspace = await self._backend.keyspace(inputs)
         return inputs
 
-    def _agent_task(self, inputs: JobInputs, task_id: UUID, offset: int, length: int) -> AgentTask:
-        return AgentTask(
-            task_id=task_id,
-            hash_type=inputs.hash_type,
-            attack_mode=inputs.attack_mode,
-            hashes=inputs.hashes,
-            mask=inputs.mask,
-            wordlist=inputs.wordlist_id,
-            rules=inputs.rule_ids,
-            keyspace_offset=offset,
-            keyspace_len=length,
-            extra_args=inputs.extra_args,
-        )
-
-    async def _probe_keyspace(self, inputs: JobInputs) -> int:
-        probe = self._agent_task(inputs, uuid4(), 0, 0)
-        fut = await self._hub.keyspace_probe(probe)
-        if fut is None:
-            return 0
-        try:
-            return int(await asyncio.wait_for(fut, timeout=self._keyspace_timeout))
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            return 0
-
-    # ---- fleet filling ----
+    # ---- handing out work ----
 
     async def _fill_fleet(self) -> None:
-        want = max(await self._hub.capacity(), 1)
+        if self._backend.remote:
+            await self._fill_reservoir()
+        else:
+            await self._fill_local()
+
+    def _inflight_by_job(self) -> dict[UUID, int]:
+        counts: dict[UUID, int] = {}
+        for job_id in self._inflight.values():
+            counts[job_id] = counts.get(job_id, 0) + 1
+        return counts
+
+    async def _fill_local(self) -> None:
+        want = max(await self._backend.capacity(), 1)
         quotas = await self._load_quotas()
         while len(self._inflight) < want:
-            job_group = await self._active_group_map()
-            if_job: dict[UUID, int] = {}
-            for jid in self._inflight.values():
-                if_job[jid] = if_job.get(jid, 0) + 1
+            groups = {
+                r["id"]: r["g"]
+                for r in await self._rows(
+                    "SELECT id, COALESCE(owner_group_sid, '') AS g FROM jobs "
+                    "WHERE state IN ('running','assigned')"
+                )
+            }
+            if_job = self._inflight_by_job()
             if_group: dict[str, int] = {}
-            for jid, n in if_job.items():
-                g = job_group.get(jid, "")
+            for job_id, n in if_job.items():
+                g = groups.get(job_id, "")
                 if_group[g] = if_group.get(g, 0) + n
-
-            rows = await self._fillable_candidate_rows()
             cands = [
                 fairness.Candidate(
-                    job_id=jid,
-                    group=group,
-                    priority=priority,
-                    created_at=created,
-                    in_flight_job=if_job.get(jid, 0),
+                    job_id=r["id"],
+                    group=r["g"],
+                    priority=r["prio"],
+                    created_at=r["created"],
+                    in_flight_job=if_job.get(r["id"], 0),
                 )
-                for (jid, group, priority, created) in rows
-                if jid in self._inputs
+                for r in await self._rows(
+                    "SELECT j.id, COALESCE(j.owner_group_sid, '') AS g, "
+                    "COALESCE(j.priority_override, j.priority) AS prio, "
+                    "EXTRACT(EPOCH FROM j.created_at)::bigint AS created "
+                    "FROM jobs j WHERE j.state = 'running' AND EXISTS "
+                    "(SELECT 1 FROM tasks t WHERE t.job_id = j.id AND t.state = 'pending')"
+                )
+                if r["id"] in self._inputs
             ]
-            if not cands:
+            picked = fairness.select_job(cands, if_group, quotas) if cands else None
+            if picked is None:
                 break
-            job_id = fairness.select_job(cands, if_group, quotas)
-            if job_id is None:
-                break
-            chunk = await self._next_pending_chunk(job_id)
-            if chunk is None:
-                break
-            task_id, off, length = chunk
-            if not await self._start_chunk(job_id, task_id, off, length):
-                break
-
-    async def _active_group_map(self) -> dict[UUID, str]:
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT id, COALESCE(owner_group_sid, '') AS g FROM jobs "
-                "WHERE state IN ('running','assigned')"
-            )
-        return {r["id"]: r["g"] for r in rows}
-
-    async def _fillable_candidate_rows(self) -> list[tuple[UUID, str, int, int]]:
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT j.id, COALESCE(j.owner_group_sid, '') AS g, "
-                "COALESCE(j.priority_override, j.priority) AS prio, "
-                "EXTRACT(EPOCH FROM j.created_at)::bigint AS created "
-                "FROM jobs j WHERE j.state = 'running' "
-                "AND EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id AND t.state = 'pending')"
-            )
-        return [(r["id"], r["g"], r["prio"], r["created"]) for r in rows]
-
-    async def _load_quotas(self) -> dict[str, fairness.Quota]:
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT group_sid, weight, floor_slots, ceil_slots FROM group_quota"
-            )
-        return {
-            r["group_sid"]: fairness.Quota(
-                weight=max(float(r["weight"]), 1.0),
-                floor=r["floor_slots"],
-                ceil=r["ceil_slots"],
-            )
-            for r in rows
-        }
-
-    async def _eligible_agents_for(self, job_id: UUID) -> list[UUID] | None:
-        async with self._pool.acquire() as conn:
-            pools = await conn.fetchval("SELECT eligible_pool_ids FROM jobs WHERE id = $1", job_id)
-            if not pools:
-                return None
-            agents = await conn.fetch(
-                "SELECT DISTINCT agent_id FROM agent_pool_members WHERE pool_id = ANY($1)", pools
-            )
-        return [r["agent_id"] for r in agents]
-
-    async def _next_pending_chunk(self, job_id: UUID) -> tuple[UUID, int, int] | None:
-        async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
+            chunk = await self._rows(
                 "SELECT id, keyspace_offset, keyspace_len FROM tasks "
                 "WHERE job_id = $1 AND state = 'pending' ORDER BY keyspace_offset LIMIT 1",
+                picked,
+            )
+            if not chunk:
+                break
+            c = chunk[0]
+            if not await self._start_chunk(
+                picked, c["id"], c["keyspace_offset"], c["keyspace_len"]
+            ):
+                break
+
+    async def _fill_reservoir(self) -> None:
+        """One fan-out pass: snapshot, plan (pure), then persist + dispatch each placement."""
+        want = max(await self._backend.capacity(), 1)
+        free = await self._hub.free_slots_by_agent()
+        if not any(free.values()):
+            return
+        quotas = await self._load_quotas()
+        if_job = self._inflight_by_job()
+        rows = await self._rows(
+            "SELECT j.id, COALESCE(j.owner_group_sid, '') AS g, j.pinned_agent_id, "
+            "COALESCE(j.priority_override, j.priority) AS prio, "
+            "EXTRACT(EPOCH FROM j.created_at)::bigint AS created, "
+            "COALESCE(j.config->>'fanout', 'spread') AS fanout "
+            "FROM jobs j WHERE j.state = 'running'"
+        )
+        slots: list[JobSlot] = []
+        for r in rows:
+            job_id = r["id"]
+            inputs = self._inputs.get(job_id)
+            if inputs is None:
+                continue
+            allowed = await self._eligible_agents_for(job_id)
+            pin = r["pinned_agent_id"]
+            if pin is not None:
+                # Plan against the pin, or a pinned job claims slots it can't use.
+                allowed = [pin] if allowed is None or pin in allowed else []
+            tasks = await self._task_rows(job_id)
+            slots.append(
+                JobSlot(
+                    job_id=job_id,
+                    group=r["g"],
+                    priority=r["prio"],
+                    created_at=r["created"],
+                    fanout=FanoutMode.SINGLE if r["fanout"] == "single" else FanoutMode.SPREAD,
+                    allowed_agents=allowed,
+                    rate=self._rate_for(job_id),
+                    pending=deque(
+                        (t.id, KeyRange.new(t.offset, t.offset + t.length))
+                        for t in sorted(tasks, key=lambda t: t.offset)
+                        if t.state == "pending" and t.length > 0
+                    ),
+                    reservoir=_plannable(tasks, inputs.total_keyspace),
+                    in_flight_seed=if_job.get(job_id, 0),
+                    reslice_ready=await self._reslice_ready(job_id),
+                )
+            )
+        for a in plan_fill_pass(slots, free, quotas, self._sizing, SHIELD_FRAC, want, uuid4):
+            await self._execute(a)
+
+    async def _task_rows(self, job_id: UUID) -> list[TaskRow]:
+        return [
+            TaskRow(
+                id=r["id"],
+                offset=r["keyspace_offset"],
+                length=r["keyspace_len"],
+                progress=r["progress"],
+                state=r["state"],
+                speculative=r["speculative"],
+                parent_task_id=r["parent_task_id"],
+            )
+            for r in await self._rows(
+                "SELECT id, keyspace_offset, keyspace_len, progress, state::text AS state, "
+                "speculative, parent_task_id FROM tasks WHERE job_id = $1",
                 job_id,
             )
-        if row is None:
-            return None
-        return row["id"], row["keyspace_offset"], row["keyspace_len"]
+        ]
+
+    def _rate_for(self, job_id: UUID) -> int:
+        speeds = [
+            self._progress[t][1]
+            for t, j in self._inflight.items()
+            if j == job_id and t in self._progress
+        ]
+        return pick_rate(max(speeds, default=None), self._cfg.scheduler.cold_rate)
+
+    async def _reslice_ready(self, job_id: UUID) -> bool:
+        last = self._reslice_at.get(job_id)
+        cooldown = max(self._cfg.scheduler.reslice_cooldown_secs, 0)
+        if last is not None and (_now() - last).total_seconds() < cooldown:
+            return False
+        async with self._pool.acquire() as conn:
+            return await preempt.overall_progress(conn, job_id) < SHIELD_FRAC
+
+    async def _execute(self, a: Assignment) -> None:
+        """Persist one placement, then dispatch it. The INSERT is the durable advance of
+        the job's hand-out position, so it must commit before any agent sees the chunk."""
+        off, length = a.range.start, a.range.length()
+        if a.adopt:
+            await self._start_chunk(a.job_id, a.chunk_id, off, length)
+            return
+        allowed = await self._eligible_agents_for(a.job_id)  # re-derived at dispatch
+        async with self._pool.acquire() as conn, conn.transaction():
+            if a.speculative:
+                ran = await conn.fetchval(
+                    "SELECT EXTRACT(EPOCH FROM (now() - started_at))::bigint FROM tasks "
+                    "WHERE id = $1 AND state = 'running' AND started_at IS NOT NULL",
+                    a.parent,
+                )
+                if ran is None or ran < MIN_RUN_SECS:
+                    return  # too early to help; the next pass tries again
+            await conn.execute(
+                "INSERT INTO tasks (id, job_id, runner_id, keyspace_offset, keyspace_len, "
+                "state, speculative, parent_task_id, started_at) "
+                "VALUES ($1, $2, 'remote', $3, $4, 'running', $5, $6, now())",
+                a.chunk_id,
+                a.job_id,
+                off,
+                length,
+                a.speculative,
+                a.parent,
+            )
+            if a.speculative:
+                await conn.execute(
+                    "INSERT INTO audit_events "
+                    "(actor_user_id, action, target_type, target_id, outcome, detail) "
+                    "VALUES (NULL, 'schedule.reslice', 'job', $1, 'ok', $2::jsonb)",
+                    str(a.job_id),
+                    json.dumps(
+                        {
+                            "parent_task_id": str(a.parent),
+                            "speculative_task_id": str(a.chunk_id),
+                            "keyspace_offset": off,
+                            "keyspace_len": length,
+                            "reason": "reservoir dry; carve idle-agent tail",
+                        }
+                    ),
+                )
+        if a.speculative:
+            self._reslice_at[a.job_id] = _now()
+        await self._dispatch(a.job_id, a.chunk_id, off, length, allowed)
 
     async def _start_chunk(self, job_id: UUID, task_id: UUID, offset: int, length: int) -> bool:
+        """Run an existing pending row."""
+        allowed = await self._eligible_agents_for(job_id)
+        await self._exec(
+            "UPDATE tasks SET state = 'running', started_at = now(), updated_at = now() "
+            "WHERE id = $1",
+            task_id,
+        )
+        return await self._dispatch(job_id, task_id, offset, length, allowed)
+
+    async def _dispatch(
+        self,
+        job_id: UUID,
+        task_id: UUID,
+        offset: int,
+        length: int,
+        allowed: list[UUID] | None,
+    ) -> bool:
+        pinned = await self._val("SELECT pinned_agent_id FROM jobs WHERE id = $1", job_id)
         inputs = self._inputs.get(job_id)
         if inputs is None:
             return False
-        async with self._pool.acquire() as conn:
-            pinned = await conn.fetchval("SELECT pinned_agent_id FROM jobs WHERE id = $1", job_id)
-        allowed = await self._eligible_agents_for(job_id)
-        at = self._agent_task(inputs, task_id, offset, length)
-        await self._set_task(task_id, "running")
         sink: StatusSink = asyncio.Queue()
-        await self._hub.dispatch(Assign(task=at), pinned, allowed, sink)
+        # Registered before the start: a fast chunk can finish before start() returns.
         self._inflight[task_id] = job_id
         self._progress[task_id] = (0.0, 0)
+        try:
+            await self._backend.start(task_id, inputs, offset, length, pinned, allowed, sink)
+        except Exception as exc:
+            _log.error("chunk %s of job %s failed to start: %s", task_id, job_id, exc)
+            self._inflight.pop(task_id, None)
+            self._progress.pop(task_id, None)
+            await self._handle_chunk_failure(
+                job_id, task_id, f"the chunk could not be started: start: {exc}"
+            )
+            return False
         t = asyncio.create_task(self._consume(job_id, task_id, sink))
         self._consumers.add(t)
         t.add_done_callback(self._consumers.discard)
         return True
 
+    # ---- eligibility + quotas ----
+
+    async def _load_quotas(self) -> dict[str, fairness.Quota]:
+        return {
+            r["group_sid"]: fairness.Quota(
+                weight=max(float(r["weight"]), 1.0), floor=r["floor_slots"], ceil=r["ceil_slots"]
+            )
+            for r in await self._rows(
+                "SELECT group_sid, weight, floor_slots, ceil_slots FROM group_quota"
+            )
+        }
+
+    async def _eligible_agents_for(self, job_id: UUID) -> list[UUID] | None:
+        """Agents this job may run on right now; None = any. Derived server-side at every
+        dispatch from the owner's granted pools and the hashlist's sensitivity."""
+        row = (
+            await self._rows(
+                "SELECT j.eligible_pool_ids, h.sensitive FROM jobs j "
+                "JOIN hashlists h ON h.id = j.hashlist_id WHERE j.id = $1",
+                job_id,
+            )
+        )[0]
+        pools = row["eligible_pool_ids"]
+        barred = await self._cloud_agents() if row["sensitive"] else []
+        if not pools:
+            if not barred:
+                return None
+            agents = await self._rows("SELECT id FROM agents")
+        else:
+            agents = await self._rows(
+                "SELECT DISTINCT agent_id AS id FROM agent_pool_members "
+                "WHERE pool_id = ANY($1)",
+                pools,
+            )
+        return exclude_agents([r["id"] for r in agents], barred)
+
+    async def _cloud_agents(self) -> list[UUID]:
+        """Agents on rented hardware: members of a cloud-backed pool, or correlated to a
+        launched instance. A lookup failure propagates, so a sensitive chunk is never
+        dispatched on a guess."""
+        rows = await self._rows(
+            "SELECT m.agent_id AS id FROM agent_pool_members m "
+            "JOIN agent_pools p ON p.id = m.pool_id WHERE p.name = ANY($1::text[]) "
+            "UNION SELECT agent_id FROM cloud_instances WHERE agent_id IS NOT NULL",
+            [p.agent_pool for p in self._cfg.cloud.pools],
+        )
+        return [r["id"] for r in rows]
+
+    # ---- following a chunk ----
+
     async def _consume(self, job_id: UUID, task_id: UUID, sink: StatusSink) -> None:
         last = TaskState.RUNNING
-        while True:
-            u = await sink.get()
-            async with self._pool.acquire() as conn:
-                await conn.execute(
+        error: str | None = None
+        while (u := await sink.get()) is not None:
+            try:
+                error = u.error or error
+                last = u.state
+                if task_id in self._retired:
+                    continue
+                # Progress only moves forward: the closing frame of a stopped chunk
+                # carries 0, which would lose the offset a handoff resumes from.
+                progress = max(u.progress, self._progress.get(task_id, (0.0, 0))[0])
+                self._progress[task_id] = (progress, u.speed)
+                await self._exec(
                     "UPDATE tasks SET progress = $1, speed = $2, state = $3::task_state, "
                     "updated_at = now() WHERE id = $4",
-                    u.progress,
+                    progress,
                     u.speed,
-                    _task_state_str(u.state),
+                    u.state.value,
                     task_id,
                 )
-            self._progress[task_id] = (u.progress, u.speed)
-            eta = await self._compute_job_eta(job_id)
-            if eta is not None:
-                async with self._pool.acquire() as conn:
-                    await conn.execute(
+                if self._backend.remote:
+                    await self._settle_overlap(job_id)
+                eta = await self._compute_job_eta(job_id) or u.eta
+                if eta is not None and eta > _now():
+                    await self._exec(
                         "UPDATE jobs SET est_completion = $1 WHERE id = $2", eta, job_id
                     )
-            last = u.state
-            if u.state in (TaskState.DONE, TaskState.FAILED, TaskState.PAUSED):
+                self._publish(
+                    TaskUpdated(
+                        job_id=job_id,
+                        task_id=task_id,
+                        progress=progress,
+                        speed=u.speed,
+                        eta=u.eta,
+                    )
+                )
+            except (asyncpg.PostgresError, OSError):
+                # One lost update must not strand the chunk; the final state is retried.
+                _log.warning("status update for chunk %s lost", task_id, exc_info=True)
+        while True:
+            try:
+                await self._finalize_chunk(job_id, task_id, last, error)
                 break
-        await self._finalize_chunk(job_id, task_id, last)
+            except (asyncpg.PostgresError, OSError):
+                _log.warning("finalizing chunk %s failed; retrying", task_id, exc_info=True)
+                await asyncio.sleep(_TICK_SECS)
+        self._hub.wake.set()
 
-    async def _finalize_chunk(self, job_id: UUID, task_id: UUID, last: TaskState) -> None:
+    async def _settle_overlap(self, job_id: UUID) -> None:
+        """End duplicated work between a straggler and the helper that took its tail.
+
+        The helper covers ``[m, end)``. Until the straggler reaches ``m`` only it covers
+        ``[.., m)``, so neither may be stopped. From there both can finish the tail:
+        keep the one that will be done first, and cut the other's row to what it really
+        covered."""
+        for r in await self._rows(
+            "SELECT s.id AS spec, s.keyspace_offset AS m, s.keyspace_len AS slen, "
+            "s.progress AS sprog, s.state::text AS sstate, "
+            "p.id AS parent, p.keyspace_offset AS poff, p.keyspace_len AS plen, "
+            "p.progress AS pprog, p.state::text AS pstate "
+            "FROM tasks s JOIN tasks p ON p.id = s.parent_task_id "
+            "WHERE s.job_id = $1 AND s.speculative "
+            "AND s.state IN ('running','done') AND p.state IN ('running','done') "
+            "AND s.keyspace_offset + s.keyspace_len = p.keyspace_offset + p.keyspace_len",
+            job_id,
+        ):
+            m, end = r["m"], r["m"] + r["slen"]
+            parent_at = r["poff"] + math.floor(r["plen"] * min(max(r["pprog"], 0.0), 1.0))
+            spec_at = m + math.floor(r["slen"] * min(max(r["sprog"], 0.0), 1.0))
+            if r["pstate"] == "done":
+                await self._retire(r["spec"], spec_at - m)
+            elif parent_at < m:
+                continue
+            elif r["sstate"] == "done":
+                await self._retire(r["parent"], m - r["poff"])
+            else:
+                parent_speed = self._progress.get(r["parent"], (0.0, 0))[1]
+                spec_speed = self._progress.get(r["spec"], (0.0, 0))[1]
+                if parent_speed <= 0 or spec_speed <= 0:
+                    continue  # no basis to choose yet
+                if (end - spec_at) / spec_speed < (end - parent_at) / parent_speed:
+                    await self._retire(r["parent"], m - r["poff"])
+                else:
+                    await self._retire(r["spec"], spec_at - m)
+
+    async def _retire(self, task_id: UUID, covered: int) -> None:
+        if task_id not in self._inflight:
+            return
+        self._retired.add(task_id)
+        await self._exec(
+            "UPDATE tasks SET state = 'done', keyspace_len = $2, progress = 1, speed = 0, "
+            "updated_at = now() WHERE id = $1",
+            task_id,
+            covered,
+        )
+        await self._backend.cancel(task_id)
+
+    async def _finalize_chunk(
+        self, job_id: UUID, task_id: UUID, last: TaskState, error: str | None
+    ) -> None:
         self._inflight.pop(task_id, None)
         self._progress.pop(task_id, None)
-
+        if task_id in self._retired:
+            self._retired.discard(task_id)
+            return  # the row already says what it covered; the backstop ends the job
+        if not self._backend.remote:
+            # Whatever the job's state: a stopped chunk's finds must not be lost.
+            await self._import_local_cracked(job_id, task_id)
         st = await self._job_state(job_id)
-        if st == "cancelled":
-            await self._set_task(task_id, "failed")
-            return
-        if st == "paused":
-            await self._set_task(task_id, "paused")
-            return
-        if st in ("completed", "exhausted", "error"):
-            await self._set_task(task_id, "done" if last == TaskState.DONE else "failed")
+        if st in ("cancelled", "paused", "completed", "exhausted", "error"):
+            if st == "paused":
+                end = "done" if last is TaskState.DONE else "paused"
+            elif st == "cancelled":
+                end = "failed"
+            else:
+                end = "done" if last is TaskState.DONE else "failed"
+            await self._set_task(task_id, end)
+            if self._inflight_count_for(job_id) == 0:
+                self._inputs.pop(job_id, None)
             return
 
-        # Remote cracked results are imported by the hub (import_cracked) as they
-        # arrive; counts come straight from hashlists.
         total, cracked = await self._counts(job_id)
         if total > 0 and cracked >= total:
             await self._set_task(task_id, "done")
             await self._cancel_inflight_for(job_id)
             await self._set_job_terminal(job_id, "completed")
-            return
-
-        if last == TaskState.DONE:
+        elif last is TaskState.DONE:
             await self._set_task(task_id, "done")
-            async with self._pool.acquire() as conn:
-                pending = await conn.fetchval(
-                    "SELECT count(*) FROM tasks WHERE job_id = $1 AND state = 'pending'", job_id
-                )
-            others = self._inflight_count_for(job_id)
-            if pending == 0 and others == 0:
-                total, cracked = await self._counts(job_id)
-                final = "completed" if total > 0 and cracked >= total else "exhausted"
-                await self._set_job_terminal(job_id, final)
+            pending = await self._val(
+                "SELECT count(*) FROM tasks WHERE job_id = $1 AND state = 'pending'", job_id
+            )
+            if (
+                pending == 0
+                and self._inflight_count_for(job_id) == 0
+                and not await self._has_undrawn(job_id)
+            ):
+                await self._finish(job_id)
         else:
-            await self._handle_chunk_failure(job_id, task_id)
+            await self._handle_chunk_failure(job_id, task_id, error)
 
-    async def _handle_chunk_failure(self, job_id: UUID, task_id: UUID) -> None:
+    async def _handle_chunk_failure(
+        self, job_id: UUID, task_id: UUID, error: str | None
+    ) -> None:
+        """Retry a failed chunk, or fail the job once its attempts are used up."""
+        reason = error or "no reason was reported"
+        # A helper re-searches part of a straggler that still covers it: just drop it.
+        if (
+            await self._exec(
+                "UPDATE tasks s SET state = 'failed', last_error = $2, failures = s.failures + 1, "
+                "speed = 0, updated_at = now() FROM tasks p "
+                "WHERE s.id = $1 AND s.speculative AND p.id = s.parent_task_id "
+                "AND p.state IN ('pending','running') AND "
+                "s.keyspace_offset + s.keyspace_len = p.keyspace_offset + p.keyspace_len",
+                task_id,
+                reason,
+            )
+            == "UPDATE 1"
+        ):
+            return
         attempts = self._retries.get(task_id, 0) + 1
         self._retries[task_id] = attempts
-        if attempts <= self._max_retries:
-            await self._set_task(task_id, "pending")  # re-run this chunk
-        else:
-            await self._set_task(task_id, "failed")
-            await self._cancel_inflight_for(job_id)
-            await self._set_job_terminal(job_id, "error", "chunk failed after retries")
+        retry = attempts <= self._max_retries
+        await self._exec(
+            "UPDATE tasks SET last_error = $2, failures = failures + 1, "
+            "last_error_agent = CASE WHEN $3 THEN COALESCE(last_error_agent, 'this server') "
+            "ELSE last_error_agent END, "
+            "state = CASE WHEN $4 THEN 'pending' ELSE 'failed' END::task_state, "
+            "progress = CASE WHEN $4 THEN 0 ELSE progress END, speed = 0, updated_at = now() "
+            "WHERE id = $1",
+            task_id,
+            reason,
+            not self._backend.remote,
+            retry,
+        )
+        if retry:
+            _log.warning("chunk %s failed (attempt %d), retrying: %s", task_id, attempts, reason)
+            return
+        self._retries.pop(task_id, None)
+        await self._cancel_inflight_for(job_id)
+        await self._set_job_terminal(job_id, "error", chunk_failure_message(attempts, reason))
 
     async def _compute_job_eta(self, job_id: UUID) -> datetime | None:
-        async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT id, state::text AS st, keyspace_len FROM tasks WHERE job_id = $1", job_id
-            )
+        rows = await self._rows(
+            "SELECT id, state::text AS st, keyspace_len FROM tasks WHERE job_id = $1", job_id
+        )
         total = 0.0
         done = 0.0
         for r in rows:
@@ -580,7 +962,7 @@ class Scheduler:
         if overall >= 1.0:
             return None
 
-        now = datetime.now(timezone.utc)
+        now = _now()
         prev = self._eta.get(job_id)
         remaining: float | None
         if prev is not None and (now - prev.at).total_seconds() > ETA_RESET_SECS:
@@ -598,38 +980,144 @@ class Scheduler:
             return None
         return now + timedelta(seconds=remaining)
 
+    # ---- finishing a job ----
+
+    async def _has_undrawn(self, job_id: UUID) -> bool:
+        """Whether part of a fleet job's keyspace has never been handed out. Without
+        this a job whose chunks happen to all be finished looks fully searched."""
+        inputs = self._inputs.get(job_id)
+        if not self._backend.remote or inputs is None:
+            return False
+        drawn = await self._val(
+            "SELECT COALESCE(max(keyspace_offset + keyspace_len), 0) FROM tasks "
+            "WHERE job_id = $1 AND NOT speculative",
+            job_id,
+        )
+        return int(drawn) < inputs.total_keyspace
+
     async def _finalize_completed_jobs(self) -> None:
-        async with self._pool.acquire() as conn:
-            ids = await conn.fetch(
-                "SELECT j.id FROM jobs j WHERE j.state = 'running' "
-                "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
-                "AND t.state IN ('pending','running'))"
-            )
-        for r in ids:
+        """Backstop: finish running jobs whose chunks have all ended."""
+        for r in await self._rows(
+            "SELECT j.id FROM jobs j WHERE j.state = 'running' "
+            "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.job_id = j.id "
+            "AND t.state IN ('pending','running'))"
+        ):
             job_id = r["id"]
-            if self._inflight_count_for(job_id) > 0:
+            if self._inflight_count_for(job_id) > 0 or await self._has_undrawn(job_id):
                 continue
-            total, cracked = await self._counts(job_id)
-            final = "completed" if total > 0 and cracked >= total else "exhausted"
-            await self._set_job_terminal(job_id, final)
+            if self._backend.remote and job_id not in self._inputs:
+                # Restarted between chunks: its size is unknown, so "all drawn chunks
+                # ended" proves nothing. Run it again rather than call it searched.
+                total, cracked = await self._counts(job_id)
+                if not (total > 0 and cracked >= total):
+                    await self._exec("UPDATE jobs SET state = 'queued' WHERE id = $1", job_id)
+                    continue
+            await self._finish(job_id)
+
+    async def _finish(self, job_id: UUID) -> None:
+        total, cracked = await self._counts(job_id)
+        done = total > 0 and cracked >= total
+        await self._set_job_terminal(job_id, "completed" if done else "exhausted")
 
     async def _set_job_terminal(self, job_id: UUID, state: str, error: str | None = None) -> None:
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE jobs SET state = $2::job_state, error = $3, finished_at = now(), "
-                "est_completion = NULL WHERE id = $1 "
-                "AND state NOT IN ('completed','exhausted','cancelled','error')",
-                job_id,
-                state,
-                error,
-            )
-        await self._cleanup(job_id)
+        # Only the first transition out of a live state wins.
+        res = await self._exec(
+            "UPDATE jobs SET state = $2::job_state, error = $3, finished_at = now(), "
+            "est_completion = NULL WHERE id = $1 "
+            "AND state NOT IN ('completed','exhausted','cancelled','error')",
+            job_id,
+            state,
+            error,
+        )
+        if res == "UPDATE 1":
+            self._publish(JobUpdated(job_id=job_id, state=JobState(state)))
+            _log.info("job %s finished: %s", job_id, state)
+        self._cleanup(job_id)
 
-    async def _cleanup(self, job_id: UUID) -> None:
+    def _cleanup(self, job_id: UUID) -> None:
         for tid in [t for t, j in self._inflight.items() if j == job_id]:
             self._inflight.pop(tid, None)
         self._inputs.pop(job_id, None)
         self._eta.pop(job_id, None)
+        self._reslice_at.pop(job_id, None)
+
+    async def _import_local_cracked(self, job_id: UUID, task_id: UUID) -> None:
+        outfile = LocalRunner.outfile_path(self._cfg.hashcat.data_dir, task_id)
+        try:
+            text = await asyncio.to_thread(outfile.read_text, "utf-8", "replace")
+        except OSError:
+            return  # hashcat creates it on the first crack
+        found = [line.strip().rpartition(":") for line in text.split("\n")]
+        pairs = [(h, p) for h, sep, p in found if sep]
+        hashlist_id = await self._val("SELECT hashlist_id FROM jobs WHERE id = $1", job_id)
+        if hashlist_id is None:
+            return
+        for h in await store_plains(self._pool, self._cipher, hashlist_id, pairs):
+            self._publish(HashCracked(hashlist_id=hashlist_id, hash=h))
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(outfile.unlink)  # plaintext; now stored encrypted
+
+    # ---- cloud burst demand + metrics ----
+
+    async def _publish_burst_demand(self) -> None:
+        """Extra cloud instances each pool's bursting jobs want, after every cap. The
+        autoscaler folds this into its plan; it never affects who gets a slot."""
+        self._burst_demand.clear()
+        if not self._cfg.cloud.pools:
+            return
+        ids = {
+            r["name"]: r["id"]
+            for r in await self._rows(
+                "SELECT id, name FROM agent_pools WHERE name = ANY($1::text[])",
+                [p.agent_pool for p in self._cfg.cloud.pools],
+            )
+        }
+        by_pool = {
+            ids[p.agent_pool]: p for p in self._cfg.cloud.pools if p.agent_pool in ids
+        }
+        if not by_pool:
+            return
+        for r in await self._rows(
+            "SELECT j.id, j.config, h.sensitive FROM jobs j "
+            "JOIN hashlists h ON h.id = j.hashlist_id "
+            "WHERE j.state = 'running' AND jsonb_typeof(j.config->'burst') = 'object'"
+        ):
+            burst = JobConfig.model_validate_json(r["config"]).burst
+            inputs = self._inputs.get(r["id"])
+            pool = by_pool.get(burst.pool_id) if burst is not None else None
+            if burst is None or pool is None or inputs is None:
+                continue
+            tasks = await self._task_rows(r["id"])
+            reservoir = reservoir_from_rows(tasks, inputs.total_keyspace)
+            if reservoir.searched_fraction() >= SHIELD_FRAC:
+                continue  # nearly done: the burst ends
+            per_instance = max(pool.gpus_per_instance, 1)
+            s = self._sizing
+            chunks = reservoir.remaining_chunks(
+                chunk_len(self._rate_for(r["id"]), s.target_secs, s.min_len, s.max_len)
+            )
+            pending = sum(1 for t in tasks if t.state == "pending")
+            want = cloud_plan.job_burst_instances(
+                ceil_div(chunks, per_instance),
+                ceil_div(pending, per_instance),
+                burst.max_instances,
+                cloud_plan.spend_cap_instances(
+                    burst.max_spend, pool.usd_per_hour, pool.min_lifetime_secs
+                ),
+                r["sensitive"],
+            )
+            if want > 0:
+                self._burst_demand[burst.pool_id] = (
+                    self._burst_demand.get(burst.pool_id, 0) + want
+                )
+
+    async def _refresh_metrics(self) -> None:
+        if self._metrics is None:
+            return
+        rows = await self._rows("SELECT state::text AS s, count(*) AS n FROM jobs GROUP BY state")
+        self._metrics.set_jobs({r["s"]: r["n"] for r in rows})
+        self._metrics.tasks_running.set(len(self._inflight))
+        self._metrics.agents_connected.set(await self._hub.connected_count())
 
     # ---- small helpers ----
 
@@ -642,28 +1130,48 @@ class Scheduler:
     async def _cancel_inflight_for(self, job_id: UUID) -> None:
         for task_id, j in list(self._inflight.items()):
             if j == job_id:
-                await self._hub.cancel_task(task_id)
+                await self._backend.cancel(task_id)
 
     async def _counts(self, job_id: UUID) -> tuple[int, int]:
-        async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT h.total, h.cracked FROM hashlists h "
-                "JOIN jobs j ON j.hashlist_id = h.id WHERE j.id = $1",
-                job_id,
-            )
-        if row is None:
-            return 0, 0
-        return row["total"], row["cracked"]
+        rows = await self._rows(
+            "SELECT h.total, h.cracked FROM hashlists h "
+            "JOIN jobs j ON j.hashlist_id = h.id WHERE j.id = $1",
+            job_id,
+        )
+        return (rows[0]["total"], rows[0]["cracked"]) if rows else (0, 0)
 
     async def _job_state(self, job_id: UUID) -> str:
-        async with self._pool.acquire() as conn:
-            st = await conn.fetchval("SELECT state::text FROM jobs WHERE id = $1", job_id)
-        return st or "error"
+        return await self._val("SELECT state::text FROM jobs WHERE id = $1", job_id) or "error"
 
     async def _set_task(self, task_id: UUID, state: str) -> None:
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                "UPDATE tasks SET state = $2::task_state, updated_at = now() WHERE id = $1",
-                task_id,
-                state,
-            )
+        await self._exec(
+            "UPDATE tasks SET state = $2::task_state, updated_at = now() WHERE id = $1",
+            task_id,
+            state,
+        )
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _write_lines(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{x}\n" for x in lines), encoding="utf-8")
+
+
+def _plannable(tasks: list[TaskRow], total_keyspace: int) -> Reservoir:
+    """The job's reservoir, without stragglers that already have a helper: carving the
+    same tail for a second idle agent would only repeat the first helper's work."""
+    r = reservoir_from_rows(tasks, total_keyspace)
+    ends = {t.id: t.offset + t.length for t in tasks}
+    helped = {
+        t.parent_task_id
+        for t in tasks
+        if t.parent_task_id is not None
+        and t.speculative
+        and t.state != "failed"
+        and ends[t.id] == ends.get(t.parent_task_id)  # not cut short by _retire
+    }
+    r.in_flight = [c for c in r.in_flight if c.id not in helped]
+    return r
