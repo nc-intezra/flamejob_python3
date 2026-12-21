@@ -13,6 +13,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from flamejob_api.schemas import Problem
 
@@ -61,6 +62,13 @@ class Internal(AppError):
     status, title = 500, "internal"
 
 
+class ApiResponse(JSONResponse):
+    """An endpoint that returns nothing sends an empty body, not ``null``."""
+
+    def render(self, content: object) -> bytes:
+        return b"" if content is None else super().render(content)
+
+
 def _problem(status: int, title: str, detail: str | None) -> JSONResponse:
     # The Rust contract: a slug title under https://flamejob/errors/, plain JSON.
     body = Problem(
@@ -81,6 +89,14 @@ def install_error_handlers(app: FastAPI) -> None:
             log.error("internal error [%s]: %s", cid, exc.detail or exc)
             return _problem(exc.status, exc.title, f"internal error (ref {cid})")
         return _problem(exc.status, exc.title, exc.detail)
+
+    @app.exception_handler(HTTPException)
+    async def _http(_req: Request, exc: HTTPException) -> JSONResponse:
+        # Unknown route, wrong method: the framework's own errors, in our shape.
+        slug = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "error")
+        response = _problem(exc.status_code, slug, str(exc.detail))
+        response.headers.update(exc.headers or {})
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_req: Request, exc: RequestValidationError) -> JSONResponse:

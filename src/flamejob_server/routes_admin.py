@@ -20,7 +20,7 @@ from .auth import AuthUser, hash_password
 from .deps import get_pool, require
 from .errors import BadRequest, Forbidden
 
-router = APIRouter(tags=["admin"])
+router = APIRouter(tags=["auth"])
 _manage_users = require(Capability.MANAGE_USERS)
 
 @router.post("/admin/users", status_code=status.HTTP_201_CREATED)

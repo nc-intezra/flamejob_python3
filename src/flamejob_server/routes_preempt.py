@@ -166,7 +166,7 @@ async def scale_job(
         pool_name: str | None = None
         if burst is not None:
             if not roles_have(user.roles, Capability.MANAGE_CLOUD):
-                raise Forbidden("missing capability MANAGE_CLOUD")
+                raise Forbidden("missing capability ManageCloud")
             if row["sensitive"]:
                 raise Forbidden(
                     "hashlist is marked sensitive and cannot be bursted to a "

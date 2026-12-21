@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import struct
 import sys
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -209,6 +210,10 @@ def _clamp(v: int, lo: int, hi: int) -> int:
     return max(lo, min(v, hi))
 
 
+def _f32(x: float) -> float:
+    return struct.unpack("f", struct.pack("f", x))[0]  # type: ignore[no-any-return]
+
+
 def _round(x: float) -> int:
     return int(x + 0.5) if x >= 0 else -int(-x + 0.5)  # half away from zero, as in Rust
 
@@ -236,8 +241,9 @@ def decide_fan(
     if not first and abs(over) <= deadband:
         return Act.HOLD, 0, held
 
-    gain = (p.max_fan - p.min_fan) / max(p.critical_temp - p.target_temp, 1)
-    fan = p.min_fan + _round(over * gain)
+    # Single precision, so the curve matches the Rust agent's to the percent.
+    gain = _f32((p.max_fan - p.min_fan) / max(p.critical_temp - p.target_temp, 1))
+    fan = p.min_fan + _round(_f32(over * gain))
     if state.last_temp is not None:
         rise = core - state.last_temp
         if rise > 0 and over > 0:  # heating: never slow down

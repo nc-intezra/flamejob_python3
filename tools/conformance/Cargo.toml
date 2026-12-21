@@ -1,0 +1,20 @@
+# Answers questions with the Rust release's own code (see compare.py). `upstream` is a
+# symlink to a flamejob checkout, made by compare.py.
+[package]
+name = "conformance"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+exclude = ["upstream"]
+
+[dependencies]
+flamejob-core = { path = "upstream/crates/flamejob-core" }
+flamejob-api = { path = "upstream/crates/flamejob-api" }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }

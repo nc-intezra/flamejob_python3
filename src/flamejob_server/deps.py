@@ -14,6 +14,7 @@ from typing import cast
 import asyncpg
 import jwt
 from fastapi import Depends, Request
+from fastapi.security import HTTPBearer
 
 from flamejob_core import Capability
 
@@ -24,6 +25,10 @@ from .crypto import Cipher
 from .errors import Forbidden, Unauthorized
 from .hub import AgentHub
 from .submit import Submitter
+
+
+# Only documents the scheme (the "Authorize" box on /docs); _bearer does the checking.
+_SCHEME = HTTPBearer(scheme_name="bearer", bearerFormat="JWT", auto_error=False)
 
 
 def get_pool(request: Request) -> asyncpg.Pool:
@@ -49,8 +54,10 @@ def get_submitter(request: Request) -> Submitter:
 
 def _bearer(request: Request) -> str:
     header = request.headers.get("authorization")
-    if not header or not header.lower().startswith("bearer "):
+    if not header:
         raise Unauthorized("missing bearer token")
+    if not header.lower().startswith("bearer "):
+        raise Unauthorized("malformed authorization header")
     return header[7:].strip()
 
 
@@ -58,6 +65,7 @@ async def current_user(
     request: Request,
     pool: asyncpg.Pool = Depends(get_pool),
     cfg: Config = Depends(get_config),
+    _documented: object = Depends(_SCHEME),
 ) -> AuthUser:
     token = _bearer(request)
     if token.startswith("fj_"):

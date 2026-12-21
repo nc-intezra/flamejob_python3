@@ -185,7 +185,11 @@ async def download_file(
         raise Unauthorized("missing agent certificate")
     async with pool.acquire() as conn:
         try:
-            agent_id = await _agent_for_cert(conn, bytes.fromhex(cert_hex).decode())
+            cert_pem = bytes.fromhex(cert_hex).decode()
+        except ValueError as exc:
+            raise Unauthorized("bad certificate encoding") from exc
+        try:
+            agent_id = await _agent_for_cert(conn, cert_pem)
         except ValueError as exc:
             raise Unauthorized("bad certificate") from exc
         if agent_id is None:

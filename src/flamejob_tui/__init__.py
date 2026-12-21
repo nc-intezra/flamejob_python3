@@ -130,6 +130,15 @@ def _grid(*columns: str) -> Table:
     return t
 
 
+class _RowTable(DataTable[Text]):
+    """Highlights the selected row without repainting its coloured cells."""
+
+    def __init__(self, id: str, classes: str | None = None) -> None:
+        super().__init__(
+            id=id, classes=classes, cursor_type="row", cursor_foreground_priority="renderable"
+        )
+
+
 class Dashboard(App[None]):
     TITLE = "flamejob"
     ENABLE_COMMAND_PALETTE = False
@@ -172,11 +181,11 @@ class Dashboard(App[None]):
     def compose(self) -> ComposeResult:
         yield Static(id="header")
         with Horizontal():
-            yield DataTable(id="jobs", classes="panel", cursor_type="row", cursor_foreground_priority="renderable")
+            yield _RowTable(id="jobs", classes="panel")
             with Vertical(id="right"):
                 with Vertical(id="detail", classes="panel"):
                     yield Static(id="summary")
-                    yield DataTable(id="chunks", cursor_type="row", cursor_foreground_priority="renderable")
+                    yield _RowTable(id="chunks")
                     yield Static(id="total")
                 with VerticalScroll(id="devices", classes="panel"):
                     yield Static(id="device-rows")

@@ -263,11 +263,11 @@ def plan_length_extension(
         raise ValueError(
             f"new length {new_len} must be greater than the parent's {parent_len} to extend"
         )
-    if new_len > MAX_EXTEND_LEN:
-        raise ValueError(f"new length {new_len} is longer than hashcat's {MAX_EXTEND_LEN} limit")
     unit = toks[0]
     if not all(t == unit for t in toks):
         raise ValueError("parent mask is not uniform; supply an explicit mask override to extend")
+    if new_len > MAX_EXTEND_LEN:
+        raise ValueError(f"new length {new_len} is longer than hashcat's {MAX_EXTEND_LEN} limit")
     new_mask = _render_token(unit) * new_len
 
     parent_k = mask_keyspace(parent_mask, custom_cards)

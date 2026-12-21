@@ -27,7 +27,8 @@ async def list_devices(
     return devices or request.app.state.devices  # before the first sample is stored
 
 
-@router.get("/devices/{name}/history")
+# Names contain slashes: an agent's devices are "agent/GPU name".
+@router.get("/devices/{name:path}/history")
 async def device_history(
     name: str,
     _user: object = Depends(_view_stats),
