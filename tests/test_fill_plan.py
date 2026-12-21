@@ -117,12 +117,15 @@ def test_capacity_bounds_total_placements() -> None:
 
 
 def test_pending_rows_dispatched_before_draw() -> None:
-    jobs = [_slot(1, pending=[KeyRange.new(0, 40)], keyspace=100_000)]
+    row = _uuid(77)
+    jobs = [_slot(1, pending=[(row, KeyRange.new(0, 40))], keyspace=100_000)]
     free = _agents(1)
     assigns = plan_fill_pass(jobs, free, {}, _SIZING, 0.90, capacity=8, mint=_minter())
     assert len(assigns) == 1
     assert assigns[0].range == KeyRange.new(0, 40)  # the pending range, not a fresh draw
     assert not assigns[0].speculative
+    # The existing row is re-run, not duplicated by a new one.
+    assert assigns[0].adopt and assigns[0].chunk_id == row
 
 
 def test_speculative_reslice_when_reservoir_dry() -> None:

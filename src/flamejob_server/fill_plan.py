@@ -1,23 +1,9 @@
-"""Pure fan-out/fairness pass planner + reservoir materialization (Phase 2).
+"""Pure fan-out/fairness pass planner + reservoir materialization.
 
-Pure port of the ``fill_plan`` module extracted in the Rust Phase-2 scheduler
-wiring (``scheduler_wiring_v2.rs`` Part A). Clock-free and IO-free, beside
-:mod:`flamejob_server.fairness` and :mod:`flamejob_server.reservoir` under the same
-no-GPU/no-Postgres test posture.
-
-- :func:`plan_fill_pass` — one ``fill_fleet`` pass: fairness (``select_job``) in the
-  loop (never bypassed), per selected slot ``pending → reservoir draw → speculative
-  re-slice``, bounded by per-agent free slots, server-derived eligibility, the
-  ``single`` opt-out and ``capacity``. This is the testable core of the build-plan
-  §4 TOP RISK (fan-out width vs fairness).
-- :func:`reservoir_from_rows` — rebuild a job's :class:`~flamejob_server.reservoir.Reservoir`
-  from its ``tasks`` rows (the pure core of the IO ``reservoir_for``).
-- :func:`pick_rate` — the cold-rate sizing fallback.
-
-**Mirror status:** this is the pure decision core. The IO shell that drives it (the
-``_fill_fleet`` rewrite replacing ``plan_chunks``, snapshotting live state into
-:class:`JobSlot` s, persisting each draw/carve in its own txn, and the clock-bound
-``MIN_RUN_SECS``/cooldown guards) is deferred — see the PR gap report.
+Port of ``fill_plan.rs`` (v2.7.3). Clock-free and IO-free: the scheduler snapshots
+live state into :class:`JobSlot`, calls :func:`plan_fill_pass`, then persists and
+dispatches each :class:`Assignment`. Fair-share (``select_job``) is in the loop for
+every slot and is never bypassed.
 """
 
 from __future__ import annotations
@@ -57,7 +43,8 @@ class JobSlot:
     # Per-slot sizing rate (job EMA max, or the cold default: :func:`pick_rate`).
     rate: int
     # Existing ``pending`` task ranges to re-dispatch before any draw.
-    pending: deque[KeyRange]
+    # Keyed by the row's real task id, so the shell adopts the row in place.
+    pending: deque[tuple[ChunkId, KeyRange]]
     # Materialized reservoir + in-flight (re-slice parents live here).
     reservoir: Reservoir
     # Chunks of this job already in flight at pass start.
@@ -76,6 +63,7 @@ class Assignment:
     range: KeyRange
     speculative: bool
     parent: ChunkId | None
+    adopt: bool = False  # re-run an existing pending row instead of inserting one
 
 
 @dataclass(frozen=True)
@@ -137,15 +125,16 @@ def _serve_one(
         agent = _pick_agent(job.allowed_agents, free)
         if agent is None:
             return None
-        rng = job.pending.popleft()
+        chunk_id, rng = job.pending.popleft()
         _dec(free, agent)
         return Assignment(
             job_id=job.job_id,
             agent_id=agent,
-            chunk_id=mint(),
+            chunk_id=chunk_id,
             range=rng,
             speculative=False,
             parent=None,
+            adopt=True,
         )
     # `single` opt-out: at most one in-flight chunk for the job.
     if job.fanout == FanoutMode.SINGLE and cur_inflight >= 1:

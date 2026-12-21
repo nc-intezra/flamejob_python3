@@ -5,10 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>flamejob · dashboard</title>
 <!-- favicon: Ember "fj" mark, fully inline (no external requests). Glyphs are vector outlines (font-independent); 16px is a simplified high-contrast rendition. -->
+<meta name="description" content="flamejob dashboard: the distributed hashcat job queue, its devices and agents." />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2264%22%20height=%2264%22%20viewBox=%220%200%2064%2064%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22bg%22%20x1=%220%22%20y1=%220%22%20x2=%220%22%20y2=%221%22%3E%3Cstop%20offset=%220%22%20stop-color=%22%2324140b%22/%3E%3Cstop%20offset=%221%22%20stop-color=%22%23120a06%22/%3E%3C/linearGradient%3E%3ClinearGradient%20id=%22ember%22%20x1=%220%22%20y1=%221%22%20x2=%220%22%20y2=%220%22%3E%3Cstop%20offset=%220%22%20stop-color=%22%23ff5a00%22/%3E%3Cstop%20offset=%220.5%22%20stop-color=%22%23ff9112%22/%3E%3Cstop%20offset=%221%22%20stop-color=%22%23ffcf3a%22/%3E%3C/linearGradient%3E%3CradialGradient%20id=%22glow%22%20cx=%220.5%22%20cy=%220.62%22%20r=%220.62%22%3E%3Cstop%20offset=%220%22%20stop-color=%22%23ff7a18%22%20stop-opacity=%220.55%22/%3E%3Cstop%20offset=%221%22%20stop-color=%22%23ff7a18%22%20stop-opacity=%220%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect%20x=%220%22%20y=%220%22%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22url(%23bg)%22/%3E%3Crect%20x=%220%22%20y=%220%22%20width=%2264%22%20height=%2264%22%20rx=%2214%22%20fill=%22url(%23glow)%22/%3E%3Cg%20transform=%22translate(19.477,12.000)%20scale(0.02002,-0.02002)%20translate(-39.000,-1556.000)%22%3E%3Cpath%20d=%22M909%201556V1321H711Q635%201321%20605.0%201293.5Q575%201266%20575%201198V1120H881V864H575V0H217V864H39V1120H217V1198Q217%201381%20319.0%201468.5Q421%201556%20635%201556Z%22%20fill=%22url(%23ember)%22/%3E%3Cg%20transform=%22translate(760,0)%22%3E%3Cpath%20d=%22M172%201120H530V20Q530%20-205%20422.0%20-323.5Q314%20-442%20109%20-442H-68V-207H-6Q96%20-207%20134.0%20-161.0Q172%20-115%20172%2020ZM172%201556H530V1264H172Z%22%20fill=%22url(%23ember)%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" />
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAICklEQVR4AWSWX4hdVxXGv73POfdOZtL8nZnYaG0gk6bm0UAb0lQEoSU+FBXEN30QRQoq+uKTrZFa+mbxIU+CPvmgSNFiSvBPR4IvPkgJJsXWpioiTZM2TptJ5p57zt79ffvcO03pZc75zlp7rfV9a+19z52oOz6H9uzZs7a8eGZtZen84eWlq2vLS/nw/sVckGfjGvZ9K0v5CNfR1Z35vuXFfHR1qdhHVnZ+KH6Wf3Vt/9L5teWdZ8xxB6Xi3Di8sni6rqaXssITOekR/KuZm0JQAGsiG65RHWQcVwOOWGgIGNkOWV7nURHfPD9nreagR3LOT9T19JK5KFn+KCmt7Vt6FNJzBB0kSGY0VlSpZ0WbOZJhkiZCVgkxoEWFVMg/EI+SKGRYDCpcN+V8UDmcO7x38bT4xI/v3r03hfwzsWpSYxBFSW5ctIpqTL6NYWaDRcQMPQns8TwOu4ixjb9ikvP6BaN++rFdu/bFWLVfkcLdxYmIqpBHObmpYumwqWYkti2G4ha1TTb3gzVkI6PjyKtpoolRFXYNznlS1sFR3X+ZIccTdoaoGWkowSatSRpVKiK2x17GzYSMkI2NxBW0bVJwdCey7nzXa6KkzLYYpBMx53SC6QgemRTxGpL1QWQfvb6nyfrm4al+/snbeuHkLf3hoU398eFb+t6RiV48tal1rguf2tQD+3qNaK+G0Hnoob7k+jXGTMKJqBDuxWYxaECCUNw4Oaj4XcSiFuusHx9v9flDne7ZG9QsELBQSeOgehSlJgpWGU3iPJPPcahvnuwQD+Je7wqqgnxaneQzUJIsgvGWsZHpU39iNevQPkkmhfDyVqOnXx7pycs79MpmnJEjijWTWrTz60qqBSl15vXLmcCOtW8mo+NKSQ0z8uJcxPxA2b5n94x8HBHBMX610aWNWq9sBP35zUZfurCgL17YoS+sj3X5nUoW4XoW4XzXreHzt6ym9QhvrFBWQ26jMjl2w2IJxu/ko/uCnnq416NrCKA7jWkJfPx40vdP9nryVNZDH0k682CvHz7Y6amTSUd2pyLA+fN6FfXMZ9sTrzh8sarCMP7ZYs3YLcaKSzLru3dIxz5aaWWvO4e8TKDS2oGo+w9y3R20fFfQ/avSJw4EHQP3LAY5v67E2cqICTJ5TT3Xr/BbhJ+HMxAkT8DOGh7iVPNQJoEomXTW+fBMkH1MwnZVS8MBDAXdbVPyNZDjdj1Arh0JL3xMW1ZR4ak4AxWT4G9IYjtqjH9czfr6L7N++zJZCwSaGDE/OC999zfSd57LujnFP/woiFelKkRXs/yK90IVpXlzlFTFLcAHf0ZRKC+HiHMICgolWbMxBmKyYumWVhcaCQE+5SOKGyOoUSWTG92Ux+0JVq7LgXPnrmseCKkZxHMsZCWIN5TRQUaLqWIkcNjDWEdpx0iyALCpBFdUg9vjHshtBCYQS8fbdcLcNiZqBskTED+DIdigQ5TKIrDdQRXjIA7b6it3OK5VBIwbjRDk98OIxcjlqaBIvkgt21iaIT8wgWgn9QNixIQjyAU5zkiQyWPELotBTpqf1ipKwTc6F+Ta0cgTGLPXFlGDamrIhysSW/KpZxEAnG6SOuYbHGVKKqQ4g53gth0cLLm7ICkURvZ/JqIpExBCgkrOeCAXGEiIvmUpRIyCQoSKnfk5DLijbxlS2mUxA+jFDoHVTPA28lxXKmcAgjIBxurxV4QGxLAnMrkxRE5QqaNZXaOobzMXZNCK/IciyaTiY0zgEOSHxBkxUkts6kAwm0AKUX1KrqNsoaNa820odqmbSQ+iYVCgbXm3ix1FUCGhi1RYBuUZfzHBRHaW9NqVLa2v/18X1m/oLxc2tHm71zQFdT2r7Lk7n0+gw1Um63wXor5B2O/7NZ9AVJp10tNxJiiB8KonK2H3GFdeu6Xf/+5N/emF63rx3FXdvJU0galFxMJSpTm58dqNTimHkl/qpcyXTviybPfUz0KAb4PBmAjKM7Lk5JRJCDK5m5z2SfCpBU066ZL2rox0/IG7dOrT/E77W8D5eHcS9PZGT14iX9uYqJchTTRVEDu6OEhQRiFkMCWC7O8R4/FOiZ72gjyoRcGUgAk4ofPPfHZZpz93QLv2j4cJIOIXz11XS51+lt+XZjSrD1KPgStzbviXLFyjEZQGdSjpWTSZ0eTwlD02zsm3MNqZiOxvBodvkqP+/b+pnj37X/31b+9SK2hKkT6/X7djcqSxRrPw9H2+FqcpX4QXkqQe5yBGJRmegp5Ay4I7d2fGCfaEaj959l96/BuX9e1vXdaPnr6ii3+/qQ7SKWSEkJ+wmZ5t14ckse5mp8oX2YLwUtcL8oCILB5JAgmaEtyRNOXWMe4JdmvELoiygrb7UA4kLrXYHfkW23kbuowI14cH23V7sO/CS5Ggs73yBpOQg9sOxXTWonhebGpSyKf4t1hvQU+gRVyxWZsQb/8WZEav86gp8R1ihvqS6xJu/0bo89n4n42tK22bvtY7iOCeom0aFDvZpC5esMvy+SgkdLyFs+2lCUktItvZukmmc9uIuA70GegQP+UEdjl+9VW4eRFJr2+0v9rq0mNdDm+4YEewOyhFekixt7qsluQBg253CTtogn8yE+MzYbslfsL6dj7NzUV1fX6jy9VjV96+/WvxKQJAvX5j8vzmwu1j06RnJn1a71J4a9IPpG2XhL+QtYiYYFiocSBNiGESiPF6yzp/xCcZmeRb+NfbPj+zuTg59s/rt543p6/3AAAA//82tE/lAAAABklEQVQDAFnwlqxN2JrJAAAAAElFTkSuQmCC" />
 <link rel="icon" type="image/png" sizes="16x16" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABiklEQVR4AcxSTSwDQRh9u1X0jyaaqhBO2pMjDvXTxIWjm56kvTXiIJy4SiQiEREk4sBFnHDCRdyacCCCRBPB+mkrqabS2OzatmN26qC7W+nRZOb7Mm/ee/nmm+EdgMtlNa26rWbBbTOTihblqhpVy1ts5iWe4yPg0IpKB+WqGqYFyIBW1+w0YTPsQmy2BW+LbdgYbWB5f6yxlErg5wFOgwKRQB2GOmyIJRUsHGVwLsiI3km4ev1C6SAealAKjXTaEPDVMlDKEZYfUnlmcK014LganUGw2452TzUT9vssmBp0otdbw3Kwy87w30FnML2bxtm9xDhb0SyGV5J4fM+xvVHQGdzEFaTFAuMKKYWWLkOU2dYw6AwMWX+A/9Rg7iDDmrd3IbLiTXzxOUWl2BsG/gTDK9wmis2LZ/II+e0I99BfTwWXz9qPBFBv8kHPys6Q34Gm+ipsn2axfKyhEgi0Au6wrJoe9M0n4J15wcROGqKmAHqxE176VMYLpLAGgifKr2yqXIJ1WVQmvwEAAP//PId2mAAAAAZJREFUAwAWdY5VLyvZKAAAAABJRU5ErkJggg==" />
 <style>
+/* Hallmark · checked: 2026-12-05 · genre: modern-minimal (inferred: a job-queue console) · shape: app screen
+ * floor: 0 FAIL · fixed: 10a, 19, 26a, 26b, 34, 39a, 39b, 40, 41, 48, 67, 75, F1, F3, F23 · structural: printed in the handoff
+ * built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · dismissed 40 · the two 4.26:1 pairs are disabled buttons, which WCAG 1.4.3 exempts; they also carry the not-allowed cursor and the native attribute */
+/* Hallmark · answered F7 · every text field in this console shares one input recipe on purpose, so a field reads as a field in all six themes */
+/* Hallmark · answered F21 · the h3 is an admin sub-section built after sign-in, when the login card's h1 is hidden; the panels head with spans, not levels */
+/* Hallmark · answered F24 · the three popovers float over dense tables in six themes, and the hairline is what separates them on the near-black panels */
 /* flamejob studio fonts — subset Latin woff2, base64-embedded (no external requests) */
 @font-face{font-family:'Inter';font-style:normal;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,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) format('woff2')}
 @font-face{font-family:'Inter';font-style:normal;font-weight:600;font-display:swap;src:url(data:font/woff2;base64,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) format('woff2')}
@@ -24,6 +32,21 @@
     --bg:#18191e; --panel:#21232a; --panel2:#1d1f26; --ink:#cdd2dc; --dim:#787e8c;
     --accent:#61afef; --good:#98c379; --warn:#e5c07b; --bad:#e06c77; --busy:#e0a35e;
     --sel:#2d3240; --track:#373a44; --border:#2a2d36;
+    --dim:#868b98; --field:#666e83; --on-accent:#0c1016;
+    /* overlays and elevation (shared by every theme) */
+    --scrim:rgba(0,0,0,.55); --scrim-soft:rgba(5,4,7,.5);
+    --shadow-pop:0 8px 28px rgba(0,0,0,.45); --shadow-modal:0 12px 40px rgba(0,0,0,.5);
+    --shadow-palette:0 20px 60px rgba(0,0,0,.5); --shadow-lift:0 12px 44px rgba(0,0,0,.45);
+    /* fixed-role colours used by single themes or single components */
+    --brand-mono:#cfd3d8; --kpi-ink:#c7ccd2;
+    --pri1-bg:#2a1210; --pri2-bg:#2a2410; --pri3-bg:#1a1f26; --pri3-ink:#5aa6d6;
+    --pin-ring:rgba(46,196,214,.35); --pin-wash:rgba(46,196,214,.10);
+    --wb-primary:linear-gradient(180deg,#19b6c8,#1795a4); --wb-primary-ink:#04181b;
+    --glow-bad:rgba(255,31,31,.85); --glow-warn:rgba(255,179,0,.55);
+    --bad-wash:rgba(220,70,70,.10);
+    --good-wash:color-mix(in srgb,var(--good) 15%,transparent);
+    --bad-wash-chip:color-mix(in srgb,var(--bad) 16%,transparent);
+    --accent-wash:color-mix(in srgb,var(--accent) 12%,transparent);
     /* Vertical slice (≈ one select field tall) handed from the top regions
        (Jobs / Job detail) down to the mid regions (Submit / Devices), so the
        Submit form fits without its own scrollbar in a windowed 1080p viewport. */
@@ -34,23 +57,26 @@
     --disp:var(--sans); --focus:var(--accent); --headbg:var(--panel);
     --fy:#FFD23F; --fa:#FFA62B; --fo:#FF6A13; --fr:#E4212B; --fd:#9E1B1B;
     --pin:#2EC4D6; --candy:#C8102E;
-    --ink100:#F4F1EC; --ink200:#d7d2cb; --ink300:#B8B2AB; --ink400:#938d86; --ink500:#7D7872;
+    --ink100:#F4F1EC; --ink200:#d7d2cb; --ink300:#B8B2AB; --ink400:#938d86; --ink500:#89837d;
     --grad-flame:linear-gradient(90deg,#FFD23F 0%,#FFA62B 30%,#FF6A13 62%,#E4212B 88%,#9E1B1B 100%);
   }
   html[data-theme="light"]{
     --bg:#f4f6f9; --panel:#ffffff; --panel2:#eef1f5; --ink:#1f2530; --dim:#67707f;
-    --accent:#2f74c0; --good:#3f8f4f; --warn:#b07611; --bad:#c0392b; --busy:#c47d18;
+    --accent:#2f74c0; --good:#367a43; --warn:#92620e; --bad:#c0392b; --busy:#c47d18;
     --sel:#e6eef9; --track:#dde2ea; --border:#e0e4ea;
+    --dim:#646c7b; --field:#7a8ba5; --on-accent:#ffffff;
   }
   /* OLED: 100% black background with orange-fade text */
   html[data-theme="oled"]{
+    --on-accent:#0c1016;
     --bg:#000000; --panel:#070707; --panel2:#0c0c0c; --ink:#ffa652; --dim:#9a5a2a;
     --accent:#ff7a18; --good:#ffb703; --warn:#ffb300; --bad:#ff1f1f; --busy:#ff8c00;
     --sel:#190d03; --track:#241206; --border:#1c1105;
+    --dim:#b46931; --field:#885318;
   }
   /* OLED: make hot cards pop against the black background. */
-  html[data-theme="oled"] .num.bad{font-weight:700;text-shadow:0 0 9px rgba(255,31,31,.85)}
-  html[data-theme="oled"] .num.warn{font-weight:700;text-shadow:0 0 7px rgba(255,179,0,.55)}
+  html[data-theme="oled"] .num.bad{font-weight:700;text-shadow:0 0 9px var(--glow-bad)}
+  html[data-theme="oled"] .num.warn{font-weight:700;text-shadow:0 0 7px var(--glow-warn)}
 
   /* ============ design themes (v2.1): mission (default) / tufte / workbench ============
      Three selectable looks over the same layout. "Data is the only loud thing":
@@ -58,8 +84,9 @@
      Mission Control is the default (server WebCfg.theme = "mission"). */
   /* Mission Control — ISA-101 high-performance HMI: cool-grey base, calm. */
   html[data-theme="mission"]{
-    --bg:#0e0f11; --panel:#121417; --panel2:#171a1e; --ink:#d7d2cb; --dim:#7D7872;
-    --accent:#FF6A13; --good:#3e8e56; --warn:#b89b2e; --bad:#c43845; --busy:#FFA62B;
+    --on-accent:#0c1016;
+    --bg:#0e0f11; --panel:#121417; --panel2:#171a1e; --ink:#d7d2cb; --dim:#89837d;
+    --accent:#FF6A13; --good:#409359; --warn:#b89b2e; --bad:#d2606b; --busy:#FFA62B; --field:#5d677c;
     --sel:#1b1512; --track:#242830; --border:#242830; --focus:#FF6A13; --headbg:#0f1114;
     --sans:'Inter',ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -67,8 +94,9 @@
   }
   /* Tufte Dense — maximum data-ink: hairline borders, in-row sparklines, compact. */
   html[data-theme="tufte"]{
-    --bg:#0b0b0c; --panel:#121216; --panel2:#17171b; --ink:#e4e0d9; --dim:#7D7872;
-    --accent:#FF6A13; --good:#3e8e56; --warn:#b89b2e; --bad:#c43845; --busy:#FFA62B;
+    --on-accent:#0c1016;
+    --bg:#0b0b0c; --panel:#121216; --panel2:#17171b; --ink:#e4e0d9; --dim:#86817b;
+    --accent:#FF6A13; --good:#409258; --warn:#b89b2e; --bad:#d05c67; --busy:#FFA62B; --field:#646475;
     --sel:#17130d; --track:#1e1e22; --border:#222228; --focus:#FF6A13; --headbg:#0f0f12;
     --sans:'Inter',ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -76,8 +104,9 @@
   }
   /* Workbench — tiling panes + command bar + pinstripe-cyan focus (flame stays on heat). */
   html[data-theme="workbench"]{
-    --bg:#0d0c0f; --panel:#131019; --panel2:#1a1622; --ink:#d7d2cb; --dim:#7d7786;
-    --accent:#FF6A13; --good:#3e8e56; --warn:#b89b2e; --bad:#c43845; --busy:#FFA62B;
+    --on-accent:#0c1016;
+    --bg:#0d0c0f; --panel:#131019; --panel2:#1a1622; --ink:#d7d2cb; --dim:#86808f;
+    --accent:#FF6A13; --good:#409258; --warn:#b89b2e; --bad:#d15e69; --busy:#FFA62B; --field:#715b91;
     --sel:#10242b; --track:#241d2e; --border:#241d2e; --focus:#2EC4D6; --headbg:#120f17;
     --sans:'Inter',ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
@@ -90,8 +119,8 @@
   /* theme picker menu (opened from the header "theme" button) */
   #themeMenu{position:fixed;z-index:60;min-width:196px;max-height:72vh;overflow:auto;
     background:var(--panel);border:1px solid var(--border);border-radius:8px;
-    box-shadow:0 8px 28px rgba(0,0,0,.45);padding:4px;font-size:12px;display:none}
-  #themeMenu .tm-head{color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.06em;padding:6px 8px 3px}
+    box-shadow:var(--shadow-pop);padding:4px;font-size:12px;display:none}
+  #themeMenu .tm-head{color:var(--dim);font-size:11px;padding:6px 8px 3px}
   #themeMenu button{display:flex;width:100%;align-items:center;gap:8px;justify-content:space-between;
     background:none;border:none;color:var(--ink);text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer;font-size:12px}
   #themeMenu button:hover{background:var(--sel)}
@@ -105,7 +134,7 @@
   /* brand wordmark: Chakra Petch + flame gradient (grayscale under mission) */
   html.design .brand{font-family:var(--disp);font-weight:700;font-size:20pt;letter-spacing:.4px;
     background:var(--grad-flame);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
-  html[data-theme="mission"] .brand{filter:grayscale(1) brightness(1.08);-webkit-text-fill-color:#cfd3d8;color:#cfd3d8;background:none}
+  html[data-theme="mission"] .brand{filter:grayscale(1) brightness(1.08);-webkit-text-fill-color:var(--brand-mono);color:var(--brand-mono);background:none}
   /* flame progress fills; calm grey when idle/queued; workbench primary action cyan */
   html.design .bar-fill.running{background:var(--grad-flame)}
   html.design .bar-fill.queued,html.design .bar-fill{background:var(--track)}
@@ -113,16 +142,16 @@
   html.design .bar-fill.completed,html.design .bar-fill.done{background:var(--good)}
   html.design .bar-fill.paused,html.design .bar-fill.exhausted{background:var(--warn)}
   html.design .bar-fill.failed,html.design .bar-fill.error,html.design .bar-fill.cancelled{background:var(--bad)}
-  html[data-theme="workbench"] .primary{background:linear-gradient(180deg,#19b6c8,#1795a4)!important;color:#04181b!important;border-color:transparent!important}
-  html.design .panel > .head{background:var(--headbg)}
-  html[data-theme="workbench"] .panel > .head{background:var(--panel2)}
+  html[data-theme="workbench"] .primary{background:var(--wb-primary)!important;color:var(--wb-primary-ink)!important;border-color:transparent!important}
+  html.design .panel > .head{background:var(--headbg);color:var(--ink)}
+  html[data-theme="workbench"] .panel > .head{background:var(--panel2);color:var(--ink)}
 
   /* ---------- Mission: KPI tiles + fleet heat grid + priority alarms ---------- */
   .missionbar{display:none}
   html[data-theme="mission"] .missionbar{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;flex:0 0 auto}
   .mkpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 14px}
-  .mkpi .k{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink500)}
-  .mkpi .v{font-family:var(--mono);font-size:21px;color:#c7ccd2;line-height:1.1;margin-top:3px;font-variant-numeric:tabular-nums}
+  .mkpi .k{font-size:12px;color:var(--ink500)}
+  .mkpi .v{font-family:var(--mono);font-size:21px;color:var(--kpi-ink);line-height:1.1;margin-top:3px;font-variant-numeric:tabular-nums}
   .mkpi .s{font-size:11px;color:var(--ink400);font-family:var(--mono);margin-top:1px}
   .mkpi.warnkpi{border-color:var(--warn)} .mkpi.warnkpi .v{color:var(--busy)}
   .mkpi.alertkpi{border-color:var(--bad)} .mkpi.alertkpi .v{color:var(--fo)}
@@ -132,15 +161,15 @@
   .fleetgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
   .hcell{position:relative;border:1px solid var(--border);border-radius:9px;padding:9px 10px;background:var(--panel);overflow:hidden}
   .hcell .glow{position:absolute;inset:0;opacity:.5;pointer-events:none}
-  .hcell .hh{position:relative;display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink300)}
-  .hcell .hf{position:relative;display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink500);margin-top:3px}
+  .hcell .hh{position:relative;display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--ink300)}
+  .hcell .hf{position:relative;display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--ink500);margin-top:3px}
   .malarms{display:flex;flex-direction:column;gap:7px}
   .malarm{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:8px 12px;font-size:12px}
   .malarm .pri{font-family:var(--mono);font-weight:700;width:16px;text-align:center;border-radius:3px;font-size:11px;flex:none}
-  .malarm .pri.p1{background:#2a1210;color:var(--bad)}
-  .malarm .pri.p2{background:#2a2410;color:var(--warn)}
-  .malarm .pri.p3{background:#1a1f26;color:#5aa6d6}
-  .malarm .at{margin-left:auto;color:var(--dim);font-family:var(--mono);font-size:10px}
+  .malarm .pri.p1{background:var(--pri1-bg);color:var(--bad)}
+  .malarm .pri.p2{background:var(--pri2-bg);color:var(--warn)}
+  .malarm .pri.p3{background:var(--pri3-bg);color:var(--pri3-ink)}
+  .malarm .at{margin-left:auto;color:var(--dim);font-family:var(--mono);font-size:11px}
   .malarm.ok{color:var(--dim);gap:8px}
 
   /* ---------- Tufte: dedicated sparkline columns + small multiples + compact ---------- */
@@ -152,7 +181,7 @@
   .smfleet{display:none}
   html[data-theme="tufte"] .smfleet{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--border);border-left:1px solid var(--border);margin-bottom:8px}
   .smcell{padding:7px 9px;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
-  .smcell .smh{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink400)}
+  .smcell .smh{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--ink400)}
   .smcell .smv{font-family:var(--mono);font-size:15px;color:var(--ink100);margin:2px 0}
 
   /* ---------- Workbench: command bar + presets + tiled panes + gutters/zoom ---------- */
@@ -160,39 +189,39 @@
   html[data-theme="workbench"] .wbcmdbar{display:flex;align-items:center;gap:10px;padding:7px 14px;border:1px solid var(--border);border-radius:10px;background:var(--headbg);flex:0 0 auto}
   .wbcmdbar .cmdk{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:5px 10px;font-family:var(--mono);font-size:11px;color:var(--ink400);flex:1;max-width:460px;cursor:text}
   .wbcmdbar .cmdk .kk{color:var(--pin)}
-  .wbcmdbar .kbd{font-family:var(--mono);font-size:10px;background:var(--panel2);border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--ink300)}
+  .wbcmdbar .kbd{font-family:var(--mono);font-size:11px;background:var(--panel2);border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--ink300)}
   .wbcmdbar .hint{font-size:11px;color:var(--dim)}
   .wbcmdbar .presets{display:flex;gap:6px;margin-left:auto;align-items:center}
-  .wbcmdbar .presets .pl{font-size:10px;color:var(--dim)}
-  .wbcmdbar .cp{font-family:var(--mono);font-size:10px;padding:3px 10px;border-radius:20px;background:var(--panel2);border:1px solid var(--border);color:var(--ink400);cursor:pointer}
+  .wbcmdbar .presets .pl{font-size:11px;color:var(--dim)}
+  .wbcmdbar .cp{font-family:var(--mono);font-size:11px;padding:3px 10px;border-radius:20px;background:var(--panel2);border:1px solid var(--border);color:var(--ink400);cursor:pointer}
   .wbcmdbar .cp.on{border-color:var(--pin);color:var(--pin)}
-  html[data-theme="workbench"] .panel.focus{border-color:var(--pin);box-shadow:inset 0 0 0 1px rgba(46,196,214,.35)}
-  html[data-theme="workbench"] tr.sel > td{background:linear-gradient(90deg,rgba(46,196,214,.10),transparent)}
+  html[data-theme="workbench"] .panel.focus{border-color:var(--pin);box-shadow:inset 0 0 0 1px var(--pin-ring)}
+  html[data-theme="workbench"] tr.sel > td{background:linear-gradient(90deg,var(--pin-wash),transparent)}
   .wbgutter{display:none}
   html[data-theme="workbench"] .wbgutter{display:block;background:var(--border);border-radius:3px;cursor:col-resize;position:relative}
   html[data-theme="workbench"] .wbgutter:hover{background:var(--pin)}
   html[data-theme="workbench"] .wbgutter::after{content:"";position:absolute;left:2px;top:50%;transform:translateY(-50%);width:2px;height:30px;background:var(--panel2);border-radius:2px}
   main.hassolo .region > .panel{display:none}
-  main.hassolo .region{grid-template-columns:1fr!important}
+  main.hassolo .region{grid-template-columns:1fr!important;min-height:0}
   main.hassolo .region > .panel.solo{display:flex}
   main.hassolo .wbgutter{display:none!important}
-  html[data-theme="workbench"] .panel > .head{cursor:default}
-  html[data-theme="workbench"] .panel > .head::after{content:"⤢";color:var(--dim);font-size:11px;margin-left:8px;opacity:.6}
+  html[data-theme="workbench"] .panel > .head{cursor:default;position:relative;padding-right:30px}
+  html[data-theme="workbench"] .panel > .head::after{content:"⤢";color:var(--dim);font-size:11px;opacity:.6;position:absolute;right:12px;top:50%;transform:translateY(-50%)}
   html[data-theme="workbench"] .panel.solo > .head::after{content:"⤡"}
   /* --- Command palette (available in every theme) --- */
-  #cmdk{position:fixed;inset:0;z-index:80;display:none;align-items:flex-start;justify-content:center;background:rgba(5,4,7,.5);padding-top:12vh}
+  #cmdk{position:fixed;inset:0;z-index:80;display:none;align-items:flex-start;justify-content:center;background:var(--scrim-soft);padding-top:12vh}
   #cmdk.open{display:flex}
-  #cmdkBox{width:min(560px,92%);background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.5);overflow:hidden}
+  #cmdkBox{width:min(560px,92%);background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-palette);overflow:hidden}
   #cmdkInput{width:100%;box-sizing:border-box;background:transparent;border:0;border-bottom:1px solid var(--border);color:var(--ink);font-size:15px;padding:14px 16px;outline:none}
   #cmdkList{max-height:46vh;overflow:auto;padding:6px}
   .cmdk-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:7px;cursor:pointer;font-size:13px;color:var(--ink)}
   .cmdk-item .ci{width:16px;text-align:center;color:var(--dim)}
-  .cmdk-item .cg{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--dim)}
+  .cmdk-item .cg{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--dim)}
   .cmdk-item.sel{background:var(--sel)}
   .cmdk-empty{padding:16px;text-align:center;color:var(--dim);font-size:12px}
 
   *{box-sizing:border-box}
-  html,body{margin:0;height:100%}
+  html,body{margin:0;height:100%;overflow-x:clip}
   body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.4}
   a{color:var(--accent);text-decoration:none}
   a:hover{text-decoration:underline}
@@ -213,24 +242,44 @@
   .user{color:var(--ink);font-family:var(--mono);background:transparent;border:1px solid transparent;
     border-radius:8px;padding:5px 8px;cursor:pointer;font-size:13px}
   .user:hover{border-color:var(--accent);color:var(--accent)}
-  .user .role{color:var(--dim);font-size:11px;margin-left:6px;text-transform:uppercase;letter-spacing:.04em}
-  .user .caret{color:var(--dim);font-size:10px;margin-left:6px}
+  .user .role{color:var(--dim);font-size:12px;margin-left:6px}
+  .user .caret{color:var(--dim);font-size:11px;margin-left:6px}
   /* ---- username dropdown (API docs / API keys) ---- */
   .usermenu-wrap{position:relative}
   .usermenu{position:absolute;right:0;top:calc(100% + 6px);z-index:50;min-width:160px;
     background:var(--panel);border:1px solid var(--border);border-radius:8px;
-    box-shadow:0 8px 28px rgba(0,0,0,.45);padding:4px;display:flex;flex-direction:column}
+    box-shadow:var(--shadow-pop);padding:4px;display:flex;flex-direction:column}
   .usermenu .um-item{display:block;width:100%;text-align:left;background:none;border:none;
     color:var(--ink);font-family:var(--sans);font-size:13px;padding:7px 10px;border-radius:6px;cursor:pointer}
   .usermenu a.um-item{text-decoration:none}
   .usermenu .um-item:hover{background:var(--sel);color:var(--accent);text-decoration:none}
   /* ---- account / API-keys modal ---- */
-  .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;
+  .modal-backdrop{position:fixed;inset:0;background:var(--scrim);display:flex;
     align-items:flex-start;justify-content:center;padding-top:7vh;z-index:50}
   .modal{background:var(--panel);border:1px solid var(--border);border-radius:12px;
-    width:min(560px,92vw);max-height:80vh;overflow:auto;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+    width:min(560px,92vw);max-height:80vh;overflow:auto;padding:16px 18px;box-shadow:var(--shadow-modal)}
   .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
   .modal-head .t{font-weight:700;font-size:15px}
+  /* ---- job flows modal (run again / history / speed up) ---- */
+  .flow-opts{display:flex;flex-direction:column;gap:6px;margin:8px 0 10px}
+  .flow-opt{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:13px}
+  .flow-opt.on{border-color:var(--accent)}
+  .flow-opt input{margin-top:2px;width:auto}
+  .flow-opt .d{display:block;font-size:11px;color:var(--dim);margin-top:2px}
+  .flow-opt.off{opacity:.55;cursor:not-allowed}
+  .flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 10px}
+  .flow-grid .wide{grid-column:1 / -1}
+  .flow-prev{font-size:12px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.5}
+  .flow-prev .mono{font-family:var(--mono)}
+  .flow-warn{color:var(--warn)} .flow-bad{color:var(--bad)}
+  .flow-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .flow-note{font-size:12px;border:1px dashed var(--border);border-radius:8px;padding:8px 10px;margin:0 0 10px;color:var(--dim)}
+  .lin-sec{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin:12px 0 4px}
+  .lin-row{padding:7px 0;border-bottom:1px solid var(--border);font-size:13px}
+  .lin-row .s{font-size:11px;color:var(--dim);font-family:var(--mono);margin-top:2px;word-break:break-all}
+  .lin-name.link{color:var(--accent);cursor:pointer;text-decoration:underline}
+  .sensrow{display:flex;gap:6px;align-items:center;font-size:12px}
+  .sensrow input{width:auto}
   .modal-sub{color:var(--dim);font-size:12px;line-height:1.5;margin:0 0 12px}
   .modal-sub code{color:var(--accent);font-family:var(--mono)}
   .keys-new{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
@@ -244,15 +293,14 @@
     display:block;margin:6px 0;font-size:13px}
   .key-reveal .warn{color:var(--warn)}
   .keys-list table{width:100%;border-collapse:collapse;font-size:12px}
-  .keys-list th{text-align:left;color:var(--dim);font-size:10px;text-transform:uppercase;
-    letter-spacing:.05em;padding:4px 6px;border-bottom:1px solid var(--border)}
+  .keys-list th{text-align:left;color:var(--dim);font-size:12px;padding:4px 6px;border-bottom:1px solid var(--border)}
   .keys-list td{padding:5px 6px;border-top:1px solid var(--border);font-family:var(--mono)}
   .keys-list .revoked{color:var(--dim);text-decoration:line-through}
   .keys-list button.danger{background:transparent;border:1px solid var(--bad);color:var(--bad);
     border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer}
   .keys-list .empty{color:var(--dim);padding:8px 6px}
   .iconbtn{background:transparent;border:1px solid var(--border);color:var(--ink);
-    border-radius:8px;padding:5px 10px;font-size:12px}
+    border-radius:8px;padding:5px 10px;font-size:12px;min-height:32px}
   .iconbtn:hover{border-color:var(--accent);color:var(--accent)}
   .iconbtn.sitesettings{font-family:var(--mono);color:var(--warn)}
   .iconbtn.sitesettings:hover{border-color:var(--warn);color:var(--warn)}
@@ -275,10 +323,14 @@
      flex-basis shifts a fixed slice into it regardless of viewport height. With
      a 2:1 grow split, a basis of 1.5×shift nets exactly `--region-shift` moved
      from the top region into the mid region (shift = basis × grow_top_fraction). */
-  .region-top{grid-template-columns:1.5fr 1fr;flex:2 1 0}
-  .region-mid{grid-template-columns:1fr 1fr;flex:1 1 calc(var(--region-shift) * 1.5)}
+  /* Floors: the regions grow from a 0 basis, so without a minimum the
+     full-width panels below (Ingest, Cloud, Agents, Admin) can take the whole
+     viewport and squeeze Jobs / Submit / Devices to nothing (superadmin at
+     1080p). With the floors, <main> scrolls instead. */
+  .region-top{grid-template-columns:1.5fr 1fr;flex:2 1 0;min-height:max(320px,42vh)}
+  .region-mid{grid-template-columns:1fr 1fr;flex:1 1 calc(var(--region-shift) * 1.5);min-height:max(240px,30vh)}
   .region-mid.one{grid-template-columns:1fr}
-  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .panel{background:var(--panel);color:var(--ink);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
   .panel > .head{display:flex;align-items:center;justify-content:space-between;
     padding:8px 12px;border-bottom:1px solid var(--border);font-weight:600}
   .panel > .head .t{letter-spacing:.02em}
@@ -291,11 +343,11 @@
   .devtabs{padding:4px 6px;flex-wrap:wrap}
   .devtabs button .dim{margin-left:4px}
   .panel > .body{padding:6px 4px;overflow:auto;min-height:0}
-  #agentsPanel,#adminPanel{flex:0 0 auto;max-height:30vh}
+  #agentsPanel,#adminPanel,#ingestPanel,#cloudPanel{flex:0 0 auto;max-height:30vh}
 
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{position:sticky;top:0;background:var(--panel);text-align:left;color:var(--dim);
-    font-weight:600;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:6px 10px}
+    font-weight:600;font-size:12px;padding:6px 10px}
   td{padding:6px 10px;border-top:1px solid var(--border);vertical-align:middle}
   tbody tr{cursor:default}
   tbody tr.rowsel{background:var(--sel)}
@@ -316,9 +368,8 @@
   /* Pin menu popover. */
   #pinMenu{position:fixed;z-index:50;min-width:180px;max-height:50vh;overflow:auto;
     background:var(--panel);border:1px solid var(--border);border-radius:8px;
-    box-shadow:0 8px 28px rgba(0,0,0,.45);padding:4px;font-size:12px;display:none}
-  #pinMenu .pm-head{color:var(--dim);font-size:10px;text-transform:uppercase;
-    letter-spacing:.06em;padding:5px 8px 3px}
+    box-shadow:var(--shadow-pop);padding:4px;font-size:12px;display:none}
+  #pinMenu .pm-head{color:var(--dim);font-size:11px;padding:5px 8px 3px}
   #pinMenu button{display:flex;width:100%;align-items:center;gap:8px;justify-content:space-between;
     background:none;border:none;color:var(--ink);text-align:left;padding:6px 8px;border-radius:6px;
     cursor:pointer;font-size:12px;font-family:var(--mono)}
@@ -334,6 +385,24 @@
   .s-queued,.s-assigned,.s-pending{color:var(--dim)}
   .s-paused,.s-exhausted{color:var(--warn)}
   .s-cancelled,.s-failed,.s-error{color:var(--bad)}
+  /* An errored job's state is a link to its diagnosis (why it failed + fixes). */
+  button.state-link{background:none;border:0;padding:0;margin:0;cursor:pointer;font:inherit;font-family:var(--mono);font-size:12px;
+    text-decoration:underline dotted;text-underline-offset:3px}
+  button.state-link:hover,button.state-link:focus-visible{text-decoration-style:solid}
+  button.state-link .i{font-size:10px;opacity:.8}
+  .diag-err{font-family:var(--mono);font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;
+    border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:0 0 4px;max-height:180px;overflow:auto;color:var(--bad)}
+  .diag-cause{border:1px solid var(--border);border-left:3px solid var(--warn);border-radius:8px;padding:8px 10px;margin:0 0 8px;font-size:13px;line-height:1.5}
+  .diag-cause .t{font-weight:600}
+  .diag-cause .c{color:var(--dim);font-size:12px;margin:2px 0 4px}
+  .diag-cause ol{margin:4px 0 0;padding-left:20px}
+  .diag-cause li{margin:2px 0}
+  .diag-cause code,.diag-chunks code{font-family:var(--mono);font-size:12px;color:var(--accent)}
+  .diag-chunks{width:100%;font-size:12px;border-collapse:collapse}
+  .diag-chunks td,.diag-chunks th{text-align:left;padding:4px 6px;border-top:1px solid var(--border);vertical-align:top}
+  .diag-chunks th{color:var(--dim);font-weight:normal}
+  .diag-chunks details summary{cursor:pointer;color:var(--dim)}
+  .diag-chunks pre{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:11px;margin:4px 0 0}
 
   /* ---- agent status taxonomy (dot + styled name) ---- */
   .ag{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono)}
@@ -367,12 +436,12 @@
   .submit-grid{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
   .fld{display:flex;flex-direction:column;gap:3px;min-width:0}
   .fld.wide{grid-column:1 / -1}
-  .fld label{color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+  .fld label{color:var(--dim);font-size:12px;white-space:nowrap}
   .fld input,.fld select{background:var(--panel2);border:1px solid var(--border);color:var(--ink);
     border-radius:6px;padding:6px 8px;font-size:12px;font-family:var(--mono);width:100%;min-width:0}
-  button.go{background:var(--accent);border:none;color:#0c1016;border-radius:6px;padding:7px 12px;font-size:12px;font-weight:600}
+  button.go{background:var(--accent);border:none;color:var(--on-accent);border-radius:6px;padding:7px 12px;font-size:12px;font-weight:600}
   button.go:hover{filter:brightness(1.1)}
-  button.go:disabled{opacity:.6;cursor:default}
+  button.go:disabled{opacity:.6;cursor:not-allowed;background:var(--track);color:var(--dim)}
   .fld .go{width:100%}
   .submit-square{flex:0 0 auto;align-self:stretch;width:112px;border-radius:8px;
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
@@ -382,13 +451,13 @@
   /* ---- bulk ingest (wordlists & rules) ---- */
   .ingest-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:10px 12px}
   .ingest-col{display:flex;flex-direction:column;gap:8px;min-width:0}
-  .ingest-col h3{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);font-weight:600}
+  .ingest-col h3{margin:0;font-size:12px;color:var(--dim);font-weight:600}
   .ingest-col .drop{padding:14px 10px}
   .ingest-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .ingest-actions .go{padding:6px 12px}
   .ingest-actions button.ghost{background:var(--panel2);border:1px solid var(--border);color:var(--ink);border-radius:6px;padding:6px 10px;font-size:12px}
   .ingest-actions button.ghost:hover{border-color:var(--accent);color:var(--accent)}
-  .ingest-actions button:disabled{opacity:.5;cursor:default}
+  .ingest-actions button:disabled{opacity:.6;cursor:not-allowed;background:var(--track);color:var(--dim)}
   .ingest-actions .sum{font-family:var(--mono);font-size:11px;color:var(--dim);margin-left:auto;text-align:right}
   .filelist{list-style:none;margin:0;padding:0;max-height:168px;overflow:auto;display:flex;flex-direction:column;gap:3px}
   .filelist:empty{display:none}
@@ -396,12 +465,12 @@
     background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:4px 8px}
   .filelist li .fn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .filelist li .sz{color:var(--dim);flex:0 0 auto}
-  .filelist li .st{flex:0 0 auto;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
+  .filelist li .st{flex:0 0 auto;font-size:11px}
   .filelist li.ok .st{color:var(--good)} .filelist li.err .st{color:var(--bad)}
   .filelist li.up .st{color:var(--accent)} .filelist li.wait .st{color:var(--dim)}
   .filelist li.toobig{border-color:var(--bad)} .filelist li.toobig .st{color:var(--bad)} .filelist li.toobig .sz{color:var(--bad)}
   .filelist li .mini{flex:0 0 64px;height:5px;background:var(--track);border-radius:3px;overflow:hidden}
-  .filelist li .mini>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s ease}
+  .filelist li .mini>i{display:block;height:100%;width:0;background:var(--accent)}
   .filelist li .rm{flex:0 0 auto;cursor:pointer;color:var(--dim);border:none;background:none;font-size:14px;line-height:1;padding:0 2px}
   .filelist li .rm:hover{color:var(--bad)}
 
@@ -409,18 +478,18 @@
      /files route's per-request DefaultBodyLimit ---- */
   .storage-gauge{padding:2px 12px 12px}
   .sg-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px}
-  .sg-label{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
+  .sg-label{font-size:12px;color:var(--dim)}
   .sg-nums{font-family:var(--mono);font-size:11px;color:var(--ink)}
   .sg-nums .pctbig{font-weight:700} .sg-nums .free{color:var(--dim)}
   .sg-track{position:relative;height:14px;background:var(--track);border-radius:7px;overflow:hidden}
-  .sg-fill{position:absolute;top:0;left:0;height:100%;background:var(--good);transition:width .4s ease,background .3s}
+  .sg-fill{position:absolute;top:0;left:0;height:100%;background:var(--good);transition:background-color .3s}
   .sg-fill.warn{background:var(--warn)} .sg-fill.bad{background:var(--bad)}
   .sg-fill.disk{background:var(--accent);opacity:.65}
-  .sg-sub{margin-top:4px;font-family:var(--mono);font-size:10px;color:var(--dim)}
+  .sg-sub{margin-top:4px;font-family:var(--mono);font-size:11px;color:var(--dim)}
   /* secondary (disk-context) row inside the total-storage gauge */
   .sg-head2{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:8px 0 3px}
-  .sg-label2{font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
-  .sg-nums2{font-family:var(--mono);font-size:10px;color:var(--dim)}
+  .sg-label2{font-size:11px;color:var(--dim)}
+  .sg-nums2{font-family:var(--mono);font-size:11px;color:var(--dim)}
   .sg-track-sm{height:8px;border-radius:4px}
   #totalGauge{border-bottom:1px solid var(--border)}
 
@@ -430,7 +499,7 @@
 
   .bar-wrap{display:flex;align-items:center;gap:8px}
   .bar-track{flex:1;height:8px;background:var(--track);border-radius:5px;overflow:hidden;min-width:60px}
-  .bar-fill{height:100%;background:var(--accent);border-radius:5px;transition:width .4s ease}
+  .bar-fill{height:100%;background:var(--accent);border-radius:5px}
   .bar-fill.running,.bar-fill.completed,.bar-fill.done{background:var(--good)}
   .bar-fill.paused,.bar-fill.exhausted{background:var(--warn)}
   .bar-fill.failed,.bar-fill.error,.bar-fill.cancelled{background:var(--bad)}
@@ -443,6 +512,8 @@
   .empty{padding:16px 12px;color:var(--dim);font-style:italic}
   .ctl{display:flex;gap:6px}
   .ctl button{background:var(--panel2);border:1px solid var(--border);color:var(--ink);border-radius:6px;padding:3px 9px;font-size:12px}
+  .agDel{background:var(--panel2);border:1px solid var(--border);color:var(--bad);border-radius:6px;padding:3px 10px;font-size:11px}
+  .agDel:hover{background:var(--bad);border-color:var(--bad);color:var(--on-accent)}
   .ctl button:hover{border-color:var(--accent);color:var(--accent)}
   .ctl button.danger:hover{border-color:var(--bad);color:var(--bad)}
 
@@ -460,24 +531,35 @@
   .form input,.form select{background:var(--panel2);border:1px solid var(--border);color:var(--ink);
     border-radius:6px;padding:6px 8px;font-size:13px;font-family:var(--mono)}
   .form .roles{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
-  .form button.go{background:var(--accent);border:none;color:#0c1016;border-radius:6px;padding:6px 14px;font-weight:600}
+  .form button.go{background:var(--accent);border:none;color:var(--on-accent);border-radius:6px;padding:6px 14px;font-weight:600}
   .result{font-family:var(--mono);font-size:12px;color:var(--good);word-break:break-all}
 
   /* ---- login ---- */
   #login{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);
     opacity:1;transition:opacity .75s ease;z-index:10}
-  .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:26px 28px;width:340px;max-width:92vw}
-  .card h1{font-family:var(--mono);color:var(--accent);margin:0 0 2px;font-size:22px}
+  .card{background:var(--panel);color:var(--ink);border:1px solid var(--border);border-radius:14px;padding:26px 28px;width:340px;max-width:92vw}
+  .card h1{font-family:var(--mono);color:var(--accent);margin:0 0 2px;font-size:22px;text-wrap:balance}
   .card p.tag{color:var(--dim);margin:0 0 18px;font-size:13px}
   .card label{display:block;color:var(--dim);font-size:12px;margin:10px 0 4px}
   .card input{width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--ink);
     border-radius:8px;padding:9px 10px;font-size:14px;font-family:var(--mono)}
-  .card button{width:100%;margin-top:18px;background:var(--accent);border:none;color:#0c1016;
+  .card button{width:100%;margin-top:18px;background:var(--accent);border:none;color:var(--on-accent);
     font-weight:700;border-radius:8px;padding:10px;font-size:14px}
   .card .err{color:var(--bad);font-size:12px;margin-top:10px;min-height:16px}
   .card details{margin-top:14px}
   .card details summary{color:var(--dim);font-size:12px;cursor:pointer}
   .topright{position:fixed;top:14px;right:16px}
+
+  /* ---- states shared by every control (polish) ---- */
+  :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  #cmdkInput:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+  button:active:not(:disabled),.iconbtn:active{filter:brightness(.88)}
+  /* a field's edge at 3:1 against the panel it sits on */
+  input:not([type=checkbox]):not([type=radio]),select,textarea{border-color:var(--field)}
+  #cmdkInput{border-color:transparent;border-bottom-color:var(--border)}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important;animation-iteration-count:1!important}
+  }
 </style>
 </head>
 <body>
@@ -487,7 +569,7 @@
   <button class="iconbtn topright" id="loginTheme">◐ theme</button>
   <form class="card" id="loginForm" autocomplete="off">
     <h1>flamejob</h1>
-    <p class="tag">distributed hashcat queue — sign in</p>
+    <p class="tag">Sign in to the distributed hashcat queue</p>
     <label>Username</label>
     <input id="u" name="u" autocomplete="username" autofocus />
     <label>Password</label>
@@ -533,7 +615,7 @@
   <div class="modal-backdrop" id="keysModal" style="display:none">
     <div class="modal">
       <div class="modal-head"><span class="t">API keys</span><button class="iconbtn" id="keysClose">✕</button></div>
-      <p class="modal-sub">Keys authenticate API requests as you (same roles). Send them as <code>Authorization: Bearer fj_…</code>. The secret is shown once at creation — store it then.</p>
+      <p class="modal-sub">Keys authenticate API requests as you (same roles). Send them as <code>Authorization: Bearer fj_…</code>. The secret is shown once at creation; store it then.</p>
       <form class="keys-new" id="keysForm">
         <input id="keyName" placeholder="Key name (e.g. laptop-cli)" maxlength="64">
         <select id="keyExpiry">
@@ -549,19 +631,27 @@
     </div>
   </div>
 
+  <!-- Job flows modal (v2.7 features): run again · history · speed up -->
+  <div class="modal-backdrop" id="flowModal" style="display:none">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="flowTitle">
+      <div class="modal-head"><span class="t" id="flowTitle"></span><button class="iconbtn" id="flowClose" aria-label="Close">✕</button></div>
+      <div id="flowBody"></div>
+    </div>
+  </div>
+
   <!-- Sitewide settings modal (superadmin/admin — TLS for HTTPS on :443) -->
   <div class="modal-backdrop" id="siteModal" style="display:none">
     <div class="modal">
       <div class="modal-head"><span class="t">Sitewide settings</span><button class="iconbtn" id="siteClose">✕</button></div>
-      <p class="modal-sub">Serve this dashboard over <strong>HTTPS on tcp/443</strong> with your own certificate. The plain HTTP dashboard on its existing port keeps working — this only adds an encrypted listener. The private key is stored <strong>encrypted</strong> and never shown again.</p>
+      <p class="modal-sub">Serve this dashboard over <strong>HTTPS on tcp/443</strong> with your own certificate. The plain HTTP dashboard on its existing port keeps working; this only adds an encrypted listener. The private key is stored <strong>encrypted</strong> and never shown again.</p>
       <div class="site-status" id="siteStatus"></div>
       <form class="site-form" id="siteForm">
         <label class="site-check"><input type="checkbox" id="siteHttps"> Enable HTTPS on tcp/443</label>
-        <div class="fld"><label>Certificate (PEM — full chain)</label>
+        <div class="fld"><label>Certificate (PEM, full chain)</label>
           <textarea id="siteCert" rows="5" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----&#10;… leave blank to keep the stored certificate"></textarea></div>
         <div class="fld"><label>Private key (PEM)</label>
           <textarea id="siteKey" rows="5" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----&#10;… leave blank to keep the stored key"></textarea></div>
-        <p class="modal-sub" style="margin:0">Tip: if you serve the dashboard over HTTPS, the API should be reachable over HTTPS too (<code>[server].tls_cert</code> or a proxy) — a browser blocks an HTTPS page calling an HTTP API.</p>
+        <p class="modal-sub" style="margin:0">Tip: if you serve the dashboard over HTTPS, the API should be reachable over HTTPS too (<code>[server].tls_cert</code> or a proxy); a browser blocks an HTTPS page calling an HTTP API.</p>
         <div class="site-actions"><button class="go" type="submit" id="siteSave">Save</button><span class="result" id="siteOut"></span></div>
       </form>
     </div>
@@ -571,18 +661,18 @@
   <div class="modal-backdrop" id="dirModal" style="display:none">
     <div class="modal">
       <div class="modal-head"><span class="t">Directory (AD/LDAP)</span><button class="iconbtn" id="dirClose">✕</button></div>
-      <p class="modal-sub">Sign in with corporate AD/LDAP credentials; flamejob roles are derived from AD security-group membership (matched on the group's immutable <code>objectSid</code>). The service-account password is stored <strong>encrypted</strong> and never shown again. <span id="dirManageNote" class="off" style="display:none">You can view and test; only a superadmin can save or enable.</span></p>
+      <p class="modal-sub">Sign in with corporate AD/LDAP credentials; flamejob roles are derived from AD security-group membership (matched on the group’s immutable <code>objectSid</code>). The service-account password is stored <strong>encrypted</strong> and never shown again. <span id="dirManageNote" class="off" style="display:none">You can view and test; only a superadmin can save or enable.</span></p>
       <div class="site-status" id="dirStatus"></div>
       <form class="site-form" id="dirForm">
         <div class="fld"><label>Transport</label>
           <select id="dirTransport">
-            <option value="ldaps">LDAPS (tcp/636) — recommended</option>
+            <option value="ldaps">LDAPS (tcp/636), recommended</option>
             <option value="starttls">StartTLS (tcp/389 → TLS)</option>
             <option value="plaintext">LDAP (plaintext, insecure)</option>
           </select></div>
-        <div id="dirPlainWrap" style="display:none;border:1px solid var(--bad);background:rgba(220,70,70,.10);border-radius:8px;padding:9px 11px;margin:2px 0">
-          <div style="color:var(--bad);font-weight:600;margin-bottom:5px">⚠ Plaintext LDAP — insecure</div>
-          <label style="display:block;margin:0;line-height:1.5"><input type="checkbox" id="dirPlainAck" style="vertical-align:-2px;margin-right:6px">I understand the service-bind password and every user's credentials cross the network in <b>cleartext</b>. A hardened domain controller may refuse plain-389 binds anyway; StartTLS reuses port 389 and is the lowest-effort secure option.</label></div>
+        <div id="dirPlainWrap" style="display:none;border:1px solid var(--bad);background:var(--bad-wash);border-radius:8px;padding:9px 11px;margin:2px 0">
+          <div style="color:var(--bad);font-weight:600;margin-bottom:5px">⚠ Plaintext LDAP is insecure</div>
+          <label style="display:block;margin:0;line-height:1.5"><input type="checkbox" id="dirPlainAck" style="vertical-align:-2px;margin-right:6px">I understand the service-bind password and every user’s credentials cross the network in <b>cleartext</b>. A hardened domain controller may refuse plain-389 binds anyway; StartTLS reuses port 389 and is the lowest-effort secure option.</label></div>
         <div class="fld"><label>Servers (host or host:port, comma-separated)</label>
           <input id="dirServers" placeholder="dc1.corp.example, dc2.corp.example"></div>
         <label class="site-check"><input type="checkbox" id="dirGc" checked> Query the Global Catalog (3268/3269)</label>
@@ -605,7 +695,7 @@
           <button class="go" type="button" id="dirDisable">Disable</button>
           <span class="result" id="dirOut"></span></div>
       </form>
-      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
       <p class="modal-sub" style="margin:0 0 8px">Test the saved config without locking anyone out. A successful service bind arms <em>Enable</em>.</p>
       <div class="site-actions"><input id="dirTestUser" placeholder="sample username (optional)" style="flex:1">
         <button class="go" type="button" id="dirTest">Test connection</button></div>
@@ -613,7 +703,7 @@
       <div class="site-actions"><input id="dirTlUser" placeholder="username" style="flex:1"><input id="dirTlPw" type="password" placeholder="password" style="flex:1">
         <button class="go" type="button" id="dirTestLogin">Test a login</button></div>
       <div class="site-status" id="dirTlOut"></div>
-      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
       <p class="modal-sub" style="margin:0 0 8px">Group → role map (matched on <code>objectSid</code>). A user gets the union of the roles of every group they belong to.</p>
       <div class="site-actions" id="dirMapAdd">
         <input id="dirMapSid" placeholder="S-1-5-21-…-RID" style="flex:2">
@@ -621,20 +711,20 @@
         <input id="dirMapCn" placeholder="display CN (optional)" style="flex:1">
         <button class="go" type="button" id="dirMapAddBtn">Add</button></div>
       <div class="keys-list" id="dirMapList"></div>
-      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
-      <p class="modal-sub" style="margin:0 0 8px">Agent pools (a named set of agents). A job runs only on agents in pools its owner's groups are granted. <span id="dirPoolNote" class="off" style="display:none">(view only — needs Manage agents)</span></p>
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+      <p class="modal-sub" style="margin:0 0 8px">Agent pools (a named set of agents). A job runs only on agents in pools its owner’s groups are granted. <span id="dirPoolNote" class="off" style="display:none">(view only; needs Manage agents)</span></p>
       <div class="site-actions" id="dirPoolAdd">
         <input id="dirPoolName" placeholder="new pool name (e.g. gpu-farm-a)" style="flex:2">
         <button class="go" type="button" id="dirPoolAddBtn">Create pool</button></div>
       <div class="keys-list" id="dirPoolList"></div>
-      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
-      <p class="modal-sub" style="margin:0 0 8px">Group → pool grants (matched on <code>objectSid</code>). Grants a security group access to a pool's agents.</p>
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+      <p class="modal-sub" style="margin:0 0 8px">Group → pool grants (matched on <code>objectSid</code>). Grants a security group access to a pool’s agents.</p>
       <div class="site-actions" id="dirGrantAdd">
         <input id="dirGrantSid" placeholder="S-1-5-21-…-RID" style="flex:2">
         <select id="dirGrantPool"></select>
         <button class="go" type="button" id="dirGrantAddBtn">Grant</button></div>
       <div class="keys-list" id="dirGrantList"></div>
-      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
       <p class="modal-sub" style="margin:0 0 8px">Fair-share weights &amp; quotas (per directory group). Higher <b>weight</b> = larger share of contested GPU slots; <b>floor</b> = guaranteed slots; <b>ceiling</b> = burst cap; <b>max jobs</b> = submit backpressure. Groups without a row use defaults (weight 100, no limits).</p>
       <div class="site-actions" id="dirQuotaAdd" style="flex-wrap:wrap">
         <input id="dirQuotaSid" placeholder="S-1-5-21-…-RID" style="flex:2;min-width:160px">
@@ -719,11 +809,21 @@
       <div class="body" id="ingestBody"></div>
     </section>
 
+    <section class="panel" id="cloudPanel" style="grid-column:1 / -1;display:none">
+      <div class="head"><span class="t">Cloud burst autoscaler</span><span class="dim" id="cloudNote"></span></div>
+      <div class="body">
+        <table id="cloudTable">
+          <thead><tr><th>Pool</th><th>Provider</th><th>Agent pool</th><th>Owned (min to max)</th><th>Running</th><th>Demand</th><th>Last action</th></tr></thead>
+          <tbody id="cloudBody"></tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel" id="agentsPanel" style="grid-column:1 / -1;display:none">
       <div class="head"><span class="t">Agents</span><span class="dim" id="agNote"></span></div>
       <div class="body">
         <table id="agTable">
-          <thead><tr><th>Name</th><th>Status</th><th>Enrolled</th><th>Last seen</th></tr></thead>
+          <thead><tr><th>Name</th><th>Status</th><th>Enrolled</th><th>Last seen</th><th></th></tr></thead>
           <tbody id="agBody"></tbody>
         </table>
       </div>
@@ -746,7 +846,7 @@
 </div>
 <div id="pinMenu"></div>
 <div id="themeMenu" role="menu" aria-label="Theme"></div>
-<div id="cmdk"><div id="cmdkBox"><input id="cmdkInput" placeholder="Type a command — jobs, devices, theme…" autocomplete="off" spellcheck="false"><div id="cmdkList"></div></div></div>
+<div id="cmdk"><div id="cmdkBox"><input id="cmdkInput" placeholder="Type a command: jobs, devices, theme…" autocomplete="off" spellcheck="false"><div id="cmdkList"></div></div></div>
 
 <script>
 "use strict";
@@ -756,8 +856,8 @@ document.getElementById("verTag").textContent = CFG.version ? ("v"+CFG.version) 
 
 // ---- role -> capability map (mirrors flamejob-core::model) ----
 const ROLE_CAPS = {
-  superadmin:["manage_users","submit_jobs","ingest","view_plaintext","view_stats","view_jobs","manage_directory","view_directory_config","manage_agents","manage_settings","manage_scheduling"],
-  admin:["manage_users","manage_agents","view_jobs","manage_settings","ingest","view_directory_config","manage_scheduling"],
+  superadmin:["manage_users","submit_jobs","ingest","view_plaintext","view_stats","view_jobs","manage_directory","view_directory_config","manage_agents","manage_settings","manage_scheduling","manage_cloud"],
+  admin:["manage_users","manage_agents","view_jobs","manage_settings","ingest","view_directory_config","manage_scheduling","manage_cloud"],
   operator:["submit_jobs","ingest","view_plaintext","view_stats","view_jobs"],
   viewer:["view_stats","view_jobs"],
 };
@@ -894,9 +994,9 @@ function renderMissionOverview(){ const grid=document.getElementById("fleetGrid"
   al.sort((a,b)=>a[0]-b[0]);
   list.innerHTML = al.length
     ? al.slice(0,6).map(a=>`<div class="malarm"><span class="pri ${a[1]}">${a[0]}</span><span>${esc(a[2])}</span><span class="at">now</span></div>`).join("")
-    : `<div class="malarm ok">● all nominal — no active alarms</div>`;
+    : `<div class="malarm ok">● all nominal, no active alarms</div>`;
   const an=document.getElementById("alarmNote"); if(an) an.textContent = al.length?`${al.filter(x=>x[0]!=="3").length} high · ${al.filter(x=>x[0]==="3").length} low`:"nominal";
-  const fn=document.getElementById("fleetOvNote"); if(fn) fn.textContent = `${m.devs.length} GPU · ${m.maxT?m.maxT+"°C max":"—"}`;
+  const fn=document.getElementById("fleetOvNote"); if(fn) fn.textContent = `${m.devs.length} GPU${m.maxT?", "+m.maxT+"°C max":""}`;
 }
 
 // --- Command palette (Cmd/Ctrl-K), available in every theme ---
@@ -1034,7 +1134,11 @@ function fmtEta(eta){ if(!eta)return "—"; const secs=Math.floor((new Date(eta)
   if(secs<=0)return "soon"; const p=n=>String(n).padStart(2,"0");
   return p(Math.floor(secs/3600))+":"+p(Math.floor(secs%3600/60))+":"+p(secs%60); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-function stateEl(s){ return `<span class="state s-${esc(s)}"><span class="dot"></span>${esc(s)}</span>`; }
+function stateEl(s, jobId){
+  // An errored job's state opens its diagnosis: what failed, and what to try.
+  if(s==="error" && jobId)
+    return `<button type="button" class="state s-error state-link" data-diag="${esc(jobId)}" title="why this job failed, and what to try" aria-label="error, show why this job failed"><span class="dot"></span>error <span class="i" aria-hidden="true">ⓘ</span></button>`;
+  return `<span class="state s-${esc(s)}"><span class="dot"></span>${esc(s)}</span>`; }
 function bar(p, state){ p=Math.max(0,Math.min(1,+p||0)); const pct=Math.round(p*100);
   return `<div class="bar-wrap"><div class="bar-track"><div class="bar-fill ${esc(state||"")}" style="width:${pct}%"></div></div><span class="pct">${pct}%</span></div>`; }
 
@@ -1087,6 +1191,7 @@ async function start(){
   document.getElementById("docsLink").href = apiBase() + "/docs";
   fadeToApp();
   gatePanels();
+  refreshHashlists();
   tick();
   if(S.timer) clearInterval(S.timer);
   S.timer = setInterval(tick, 3000);
@@ -1113,6 +1218,10 @@ function gatePanels(){
   const canIngest = can("ingest");
   document.getElementById("ingestPanel").style.display = canIngest ? "flex":"none";
   if(canIngest) renderIngest();
+  // Cloud burst autoscaler status — superadmin + admin (ManageCloud), read-only.
+  const canCloud = can("manage_cloud");
+  document.getElementById("cloudPanel").style.display = canCloud ? "flex":"none";
+  if(canCloud) refreshCloud();
   // The mid region holds Submit (left) + Devices (right); collapse to one column
   // when only one of them is visible, and hide the whole region when neither is.
   const midPanels = (canSubmit?1:0) + (showStats?1:0);
@@ -1154,6 +1263,7 @@ async function tick(){
     if(can("view_stats")){ const _devs=await api("/devices"); pushDevHist(_devs); renderDevices(_devs); }
     if(can("view_stats")){ LAST_AGENTS=await api("/agents"); renderAgents(LAST_AGENTS); }
     if(can("ingest")) refreshStorage(); // throttled internally (~8s)
+    if(can("manage_cloud")) refreshCloud();
     if(can("view_jobs") && S.selected && S.selJob){
       // Archived (history) selections only have cracked plaintext — no live tasks.
       if(S.selIsHist || S.detailView==="cracked") loadCracked(S.selJob.hashlist_id);
@@ -1211,7 +1321,7 @@ function renderJobs(jobs){
   body.innerHTML = jobs.map(j=>`
     <tr data-id="${esc(j.id)}" class="${j.id===S.selected?"rowsel":""}">
       <td>${nameCell(j)}</td>
-      <td>${stateEl(j.state)}</td>
+      <td>${stateEl(j.state, j.id)}</td>
       <td>${bar(j.progress, j.state)}</td>
       <td class="trendcol">${tufteJobSpark(j)}</td>
       <td class="num ${j.speed>0?"":"dim"}">${fmtSpeed(j.speed)}</td>
@@ -1231,6 +1341,7 @@ function renderJobs(jobs){
 
 function selectJob(id){ S.selected=id; S.selIsHist=false; S.detailView="chunks"; renderJobs(JOBS);
   const j=JOBS.find(x=>x.id===id); if(j){ S.selJob=j; renderDetailSummary(j); }
+  refreshHashlists().then(()=>{ if(S.selected===id && !S.selIsHist && S.selJob) renderDetailSummary(S.selJob); });
   showDetailView();
   api("/jobs/"+id+"/tasks").then(renderChunks).catch(()=>{}); }
 
@@ -1243,7 +1354,7 @@ function renderDetailSummary(j){
         : ((j.running_agents||[]).length ? `<span class="dim">· on ${esc(j.running_agents.join(", "))}</span>` : ""))
     : "";
   document.getElementById("detailSummary").innerHTML =
-    `${stateEl(j.state)} <span class="num">${Math.round(j.progress*100)}%</span>`+
+    `${stateEl(j.state, j.id)} <span class="num">${Math.round(j.progress*100)}%</span>`+
     `<span class="dim">· ${fmtSpeed(j.speed)}</span>`+
     `<span class="warn">· ETA ${fmtEta(j.est_completion)}</span>`+
     `<span class="accent">· ${j.cracked}/${j.total} cracked</span>`+
@@ -1256,10 +1367,29 @@ function renderDetailSummary(j){
   tabs.innerHTML = th;
   [...tabs.querySelectorAll("button")].forEach(b=>b.onclick=()=>{ S.detailView=b.getAttribute("data-v"); renderDetailSummary(j); showDetailView(); });
   const ctl=document.getElementById("detailCtl");
-  if(can("submit_jobs")){
-    ctl.innerHTML = `<button data-a="pause">pause</button><button data-a="resume">resume</button><button class="danger" data-a="cancel">cancel</button>`;
-    [...ctl.querySelectorAll("button")].forEach(b=>b.onclick=()=>jobAction(j.id, b.getAttribute("data-a")));
-  } else ctl.innerHTML="";
+  let ch="";
+  if(can("submit_jobs")) ch += `<button data-a="pause">pause</button><button data-a="resume">resume</button><button class="danger" data-a="cancel">cancel</button><button data-f="rerun" title="create a new job from this one">run again</button>`;
+  ch += `<button data-f="history" title="jobs this one came from, and jobs re-run from it">history</button>`;
+  if(can("manage_scheduling") && j.state==="running") ch += `<button data-f="scale" title="use more machines for this job">speed up</button>`;
+  ctl.innerHTML = ch;
+  [...ctl.querySelectorAll("button[data-a]")].forEach(b=>b.onclick=()=>jobAction(j.id, b.getAttribute("data-a")));
+  const flows={rerun:openRerun, history:openHistory, scale:openScale};
+  [...ctl.querySelectorAll("button[data-f]")].forEach(b=>b.onclick=()=>flows[b.getAttribute("data-f")](j));
+  // Hashlist sensitivity: anyone who can ingest may set or clear it, at any time.
+  const hl=HL.get(j.hashlist_id);
+  if(hl){
+    const row=document.createElement("label");
+    row.className="sensrow"; row.style.marginTop="7px";
+    row.title="A sensitive hashlist is never sent to cloud machines";
+    if(can("ingest")){
+      row.innerHTML=`<input type="checkbox" id="hlSensToggle"${hl.sensitive?" checked":""}> sensitive hashlist <span class="dim">— never sent to cloud machines</span>`;
+      document.getElementById("detailSummary").appendChild(row);
+      document.getElementById("hlSensToggle").onchange=e=>setHashlistSensitive(j.hashlist_id, e.target.checked);
+    } else if(hl.sensitive){
+      row.innerHTML=`<span class="warn">sensitive hashlist</span> <span class="dim">— never sent to cloud machines</span>`;
+      document.getElementById("detailSummary").appendChild(row);
+    }
+  }
   // Scheduling controls (manage_scheduling): priority override + preemption.
   if(can("manage_scheduling")){
     const ov=j.priority_override, running=j.state==="running";
@@ -1337,7 +1467,7 @@ function renderJobHistory(items){
   body.innerHTML = items.map(j=>`
     <tr data-id="${esc(j.id)}" class="${j.id===S.selected?"rowsel":""}">
       <td><span class="jobname">${esc(j.name)}</span>${j.archived?` <span class="dim" title="cleared from the queue — kept for its cracked hashes">· archived</span>`:""}</td>
-      <td>${stateEl(j.state)}</td>
+      <td>${stateEl(j.state, j.id)}</td>
       <td class="num">${j.cracked}/${j.total}</td>
       <td class="dim num">${j.finished_at?new Date(j.finished_at).toLocaleString():"—"}</td>
     </tr>`).join("");
@@ -1354,7 +1484,7 @@ function selectHistJob(id){
 function renderHistDetail(j){
   document.getElementById("detailTitle").textContent = "Job · " + j.name;
   document.getElementById("detailSummary").innerHTML =
-    `${stateEl(j.state)}`+
+    `${stateEl(j.state, j.id)}`+
     `<span class="accent">· ${j.cracked}/${j.total} cracked</span>`+
     (j.finished_at?`<span class="dim">· finished ${new Date(j.finished_at).toLocaleString()}</span>`:"")+
     (j.archived?`<span class="warn">· archived</span>`:"");
@@ -1481,11 +1611,31 @@ function renderAgents(agents){
   const online = agents.filter(a=>a.status==="online"||a.status==="busy").length;
   document.getElementById("agNote").textContent = agents.length ? (online+" usable / "+agents.length+" enrolled") : "";
   const body=document.getElementById("agBody");
-  if(!agents.length){ body.innerHTML=`<tr><td colspan="4" class="empty">no agents enrolled</td></tr>`; return; }
-  body.innerHTML = agents.map(a=>`<tr>
+  if(!agents.length){ body.innerHTML=`<tr><td colspan="5" class="empty">no agents enrolled</td></tr>`; return; }
+  const manage = can("manage_agents");
+  body.innerHTML = agents.map(a=>{
+    // A delete control only for offline agents (away/error) — an online agent
+    // would just re-enroll; the server rejects deleting a live one too.
+    const offline = a.status!=="online" && a.status!=="busy";
+    const act = (manage && offline)
+      ? `<button class="agDel" title="Delete this agent (retire a replaced/unused agent)" onclick="deleteAgent('${a.id}', ${JSON.stringify(a.name)})">Delete</button>`
+      : (manage ? `<span class="dim" title="Online agents can't be deleted — take it offline first">—</span>` : "");
+    return `<tr>
     <td>${agentDot(a.status, a.name, a.os)}</td><td class="dim mono">${esc(a.status)}</td>
     <td class="dim num">${a.enrolled_at?new Date(a.enrolled_at).toLocaleString():"—"}</td>
-    <td class="dim num">${a.last_seen?new Date(a.last_seen).toLocaleString():"—"}</td></tr>`).join("");
+    <td class="dim num">${a.last_seen?new Date(a.last_seen).toLocaleString():"—"}</td>
+    <td class="num">${act}</td></tr>`;
+  }).join("");
+}
+async function deleteAgent(id, name){
+  if(!confirm(`Delete agent "${name}"?\n\nThis removes it from the available agents list and from any pools. Jobs pinned to it lose their pin. This cannot be undone.`)) return;
+  try{
+    await api("/agents/"+id, {method:"DELETE"});
+    LAST_AGENTS = await api("/agents");
+    renderAgents(LAST_AGENTS);
+  }catch(err){
+    alert("Could not delete agent: " + (err && err.message ? err.message : err));
+  }
 }
 
 // ---- admin panel (manage_agents / manage_users) ----
@@ -1500,7 +1650,7 @@ function renderAdmin(){
   if(can("manage_users")){
     h += `<form class="form" id="userForm"><div class="row"><strong>Create a user</strong></div>
       <div class="row"><input id="nuUser" placeholder="username" /><input id="nuPass" type="password" placeholder="password" /></div>
-      <div class="roles">`+ALL_ROLES.map(r=>`<label><input type="checkbox" value="${r}" class="nuRole" /> ${r}</label>`).join("")+`</div>
+      <div class="roles">`+ALL_ROLES.filter(r=>r!=="superadmin"||S.roles.includes("superadmin")).map(r=>`<label><input type="checkbox" value="${r}" class="nuRole" /> ${r}</label>`).join("")+`</div>
       <div class="row"><button class="go" type="submit">Create user</button></div>
       <div class="result" id="userOut"></div></form>`;
   }
@@ -1527,23 +1677,54 @@ const HASH_MODES = [
   [13100,"Kerberos TGS-REP"],[18200,"Kerberos AS-REP"],[22000,"WPA-PBKDF2 (PMKID/EAPOL)"],
 ];
 let SUBMIT_FILE = {name:null, text:null};
+let ARG_TIMER=null, ARG_OK=true, ARG_LAST=null;
 function renderSubmit(){
   const b=document.getElementById("submitBody");
   if(b.dataset.built) return; // build once; avoid clobbering a partly-filled form each tick
   b.dataset.built="1";
   const modeOpts = HASH_MODES.map(([m,n])=>`<option value="${m}">${m} — ${n}</option>`).join("")+`<option value="other">Other…</option>`;
   b.innerHTML = `
+    <style>
+      .argmode,.am-hint,.argcheck{grid-column:1 / -1}
+      .argmode{display:flex;gap:6px;margin:0 0 4px}
+      .am-tab{flex:1;padding:7px 8px;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:8px;cursor:pointer;font-size:12px}
+      .am-tab.on{border-color:var(--accent);background:var(--accent-wash);color:var(--accent);font-weight:600}
+      .am-hint{font-size:11px;opacity:.7;margin:-4px 0 8px}
+      textarea.mono{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:12px;resize:vertical;min-height:44px}
+      .argcheck{margin-top:8px}
+      .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+      .chip{font-size:11px;padding:3px 8px;border-radius:20px}
+      .chip.ok{background:var(--good-wash);color:var(--good)}
+      .chip.err{background:var(--bad-wash-chip);color:var(--bad)}
+      .argprev{font-size:11px;opacity:.85;white-space:pre-wrap;word-break:break-all;padding:6px 8px;border:1px solid var(--border);border-radius:8px;font-family:var(--mono)}
+      .derived{font-size:11px;opacity:.9;margin-top:6px}
+      .derived b{opacity:.7;font-weight:500}
+      body.argfocus .panel:not(#submitPanel){filter:blur(2px);opacity:.45;transition:filter .2s ease,opacity .2s ease}
+      #submitPanel{transition:box-shadow .2s ease,border-color .2s ease}
+      body.argfocus #submitPanel{box-shadow:var(--shadow-lift);border-color:var(--accent)}
+    </style>
     <div class="submit-layout">
       <div class="drop" id="drop">Drop a hash file here, or click to choose<input type="file" id="hashFile" style="display:none"></div>
       <div class="submit-fields">
         <div class="submit-grid">
+          <div class="argmode" id="argMode">
+            <button type="button" class="am-tab on" data-m="structured">Structured</button>
+            <button type="button" class="am-tab" data-m="semi_custom">Semi-custom</button>
+            <button type="button" class="am-tab" data-m="full_custom">Full custom</button>
+          </div>
+          <div class="am-hint" id="argHint"></div>
           <div class="fld wide"><label>Job name</label><input id="jobName" placeholder="(auto from filename)"></div>
           <div class="fld"><label>Hash mode (-m)</label><select id="hashMode">${modeOpts}</select></div>
           <div class="fld" id="modeOtherFld" style="display:none"><label>Custom -m</label><input id="hashModeOther" type="number" min="0" placeholder="e.g. 22100"></div>
-          <div class="fld"><label>Attack</label><select id="attack"><option value="mask">Mask / brute-force (-a 3)</option><option value="wordlist">Wordlist (-a 0)</option></select></div>
+          <div class="fld" id="attackFld"><label>Attack</label><select id="attack"><option value="mask">Mask / brute-force (-a 3)</option><option value="wordlist">Wordlist (-a 0)</option><option value="combinator">Two wordlists joined (-a 1)</option><option value="hybrid_wm">Wordlist, then mask (-a 6)</option><option value="hybrid_mw">Mask, then wordlist (-a 7)</option></select></div>
           <div class="fld wide" id="maskFld"><label>Mask</label><input id="mask" value="?a?a?a?a?a?a" placeholder="?a?a?a?a"></div>
           <div class="fld" id="wordlistFld" style="display:none"><label>Wordlist</label><select id="wordlist"></select></div>
+          <div class="fld" id="wordlist2Fld" style="display:none"><label>Second wordlist</label><select id="wordlist2"></select></div>
           <div class="fld" id="ruleFld" style="display:none"><label>Rule (optional)</label><select id="rule"><option value="">(none)</option></select></div>
+          <div class="fld wide" id="semiFld" style="display:none"><label>Extra tuning flags</label><textarea id="customArgs" class="mono" rows="2" placeholder="-O -w 3 --increment-max 8"></textarea></div>
+          <div class="fld wide" id="fullFld" style="display:none"><label>Full hashcat command</label><textarea id="fullCommand" class="mono" rows="2" placeholder="-m 1000 -a 0 rockyou.txt -r best64.rule -O"></textarea></div>
+          <label class="sensrow" style="grid-column:1 / -1" title="A sensitive hashlist is never sent to cloud machines"><input type="checkbox" id="hlSensitive"> Sensitive hashlist <span class="dim">— never send to cloud machines</span></label>
+          <div class="argcheck" id="argCheck" style="display:none"><div class="chips" id="argChips"></div><div class="argprev" id="argPrev"></div><div class="derived" id="argDerived"></div></div>
         </div>
         <button class="go submit-square" id="submitJobBtn"><span class="sq-arrow">▶</span><span>Submit to agents</span></button>
       </div>
@@ -1556,13 +1737,74 @@ function renderSubmit(){
   drop.ondrop=e=>{e.preventDefault();drop.classList.remove("hover");if(e.dataTransfer.files[0])takeFile(e.dataTransfer.files[0]);};
   file.onchange=()=>{ if(file.files[0]) takeFile(file.files[0]); };
   document.getElementById("hashMode").onchange=e=>{ document.getElementById("modeOtherFld").style.display = e.target.value==="other"?"flex":"none"; };
-  document.getElementById("attack").onchange=e=>{ const w=e.target.value==="wordlist";
-    document.getElementById("maskFld").style.display=w?"none":"flex";
-    document.getElementById("wordlistFld").style.display=w?"flex":"none";
-    document.getElementById("ruleFld").style.display=w?"flex":"none";
-    if(w) loadFileOptions(); };
+  document.getElementById("attack").onchange=()=>{ showAttackFields(curArgMode()==="full_custom");
+    if(curArgMode()!=="full_custom") runArgValidate(); };
   document.getElementById("submitJobBtn").onclick=submitJob;
+  document.querySelectorAll("#argMode .am-tab").forEach(t=>t.onclick=()=>applyArgMode(t.dataset.m));
+  ["customArgs","fullCommand"].forEach(id=>{ const el=document.getElementById(id);
+    el.oninput=debounceArgValidate;
+    el.onfocus=()=>document.body.classList.add("argfocus");
+    el.onblur=()=>document.body.classList.remove("argfocus"); });
+  applyArgMode("structured");
 }
+// ---- custom-args modes (structured / semi-custom / full-custom) ----
+function curArgMode(){ const on=document.querySelector("#argMode .am-tab.on"); return on?on.dataset.m:"structured"; }
+// Which inputs each structured attack takes (mirrors the server's check_attack_inputs).
+const ATTACK_SPEC={
+  mask:      {a:3,w1:false,w2:false,mask:true, rule:false},
+  wordlist:  {a:0,w1:true, w2:false,mask:false,rule:true },
+  combinator:{a:1,w1:true, w2:true, mask:false,rule:false},
+  hybrid_wm: {a:6,w1:true, w2:false,mask:true, rule:false},
+  hybrid_mw: {a:7,w1:true, w2:false,mask:true, rule:false}};
+function attackSpec(){ return ATTACK_SPEC[document.getElementById("attack").value]||ATTACK_SPEC.mask; }
+function argAttackMode(){ return attackSpec().a; }
+function showAttackFields(full){ const sp=attackSpec();
+  showFld("maskFld",!full&&sp.mask); showFld("wordlistFld",!full&&sp.w1);
+  showFld("wordlist2Fld",!full&&sp.w2); showFld("ruleFld",!full&&sp.rule);
+  if(!full&&(sp.w1||sp.w2)) loadFileOptions(); }
+function showFld(id,on){ const e=document.getElementById(id); if(e) e.style.display=on?"flex":"none"; }
+function applyArgMode(m){
+  document.querySelectorAll("#argMode .am-tab").forEach(t=>t.classList.toggle("on",t.dataset.m===m));
+  const full=m==="full_custom", semi=m==="semi_custom";
+  showFld("attackFld",!full);
+  showAttackFields(full);
+  showFld("semiFld",semi); showFld("fullFld",full);
+  document.getElementById("argCheck").style.display=(semi||full)?"block":"none";
+  document.getElementById("argHint").textContent = full
+    ? "Type the whole hashcat command (-a 0/1/3/6/7); -m/-a and resources are read from it (wordlists/rules must be ingested files)."
+    : semi ? "Structured fields stay in control; add only extra tuning flags here." : "";
+  if(semi||full) runArgValidate(); else { ARG_OK=true; ARG_LAST=null; setSubmitEnabled(); }
+}
+function debounceArgValidate(){ clearTimeout(ARG_TIMER); ARG_TIMER=setTimeout(runArgValidate,300); }
+async function runArgValidate(){
+  const mode=curArgMode();
+  if(mode==="structured"){ ARG_OK=true; ARG_LAST=null; setSubmitEnabled(); return; }
+  const raw = mode==="full_custom" ? document.getElementById("fullCommand").value : document.getElementById("customArgs").value;
+  try{
+    const r=await api("/jobs/args/validate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({raw,attack_mode:argAttackMode(),mode})});
+    ARG_LAST=r; ARG_OK=!!r.ok; renderArgCheck(r,mode);
+  }catch(err){ ARG_LAST=null; ARG_OK=false;
+    document.getElementById("argChips").innerHTML='<span class="chip err">validation unavailable</span>';
+    document.getElementById("argPrev").textContent=""; document.getElementById("argDerived").textContent=""; }
+  setSubmitEnabled();
+}
+function renderArgCheck(r,mode){
+  const chips=document.getElementById("argChips");
+  if(r.ok) chips.innerHTML='<span class="chip ok">✓ valid</span>';
+  else chips.innerHTML = (r.errors||[]).map(e=>`<span class="chip err" title="${esc(e.reason)}">${esc(e.token)}</span>`).join("") || '<span class="chip err">invalid</span>';
+  document.getElementById("argPrev").textContent=(r.effective_preview||[]).join(" ");
+  const d=document.getElementById("argDerived");
+  if(mode==="full_custom" && r.derived){
+    const dd=r.derived, parts=[`<b>-a</b> ${dd.attack_mode}`];
+    if(dd.hash_type!=null) parts.push(`<b>-m</b> ${dd.hash_type}`);
+    if(dd.wordlist) parts.push(`<b>wordlist</b> ${esc(dd.wordlist.raw)} (${esc(dd.wordlist.status)})`);
+    if(dd.wordlist2) parts.push(`<b>wordlist 2</b> ${esc(dd.wordlist2.raw)} (${esc(dd.wordlist2.status)})`);
+    (dd.rules||[]).forEach(rr=>parts.push(`<b>rule</b> ${esc(rr.raw)} (${esc(rr.status)})`));
+    if(dd.mask) parts.push(`<b>mask</b> ${esc(dd.mask)}`);
+    d.innerHTML="Derived: "+parts.join(" · ");
+  } else d.textContent="";
+}
+function setSubmitEnabled(){ const b=document.getElementById("submitJobBtn"); if(b) b.disabled=!ARG_OK; }
 // Guess the hashcat mode from a sample hash line, so a dropped file pre-selects
 // a mode instead of failing later with a generic error.
 function detectHashMode(line){
@@ -1613,9 +1855,13 @@ function takeFile(f){
 async function loadFileOptions(){
   try{ const files=await api("/files");
     const wl=files.filter(f=>f.kind==="wordlist"), rl=files.filter(f=>f.kind==="rule");
-    const w=document.getElementById("wordlist"); const r=document.getElementById("rule");
-    w.innerHTML = wl.length?wl.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join(""):`<option value="">(upload a wordlist first)</option>`;
-    r.innerHTML = `<option value="">(none)</option>`+rl.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join("");
+    const w=document.getElementById("wordlist"); const r=document.getElementById("rule"); const w2=document.getElementById("wordlist2");
+    const keep=[w.value, w2.value, r.value];
+    const wopts = wl.length?wl.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join(""):`<option value="">(upload a wordlist first)</option>`;
+    w.innerHTML = wopts; w2.innerHTML = wopts;
+    if(keep[0]) w.value=keep[0]; if(keep[1]) w2.value=keep[1];
+    r.innerHTML = `<option value="">(none)</option>`+rl.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
+    if(keep[2]) r.value=keep[2];
   }catch(e){}
 }
 
@@ -1642,7 +1888,7 @@ function renderIngest(){
       <div class="sg-sub" id="lgSub"></div>
     </div>
     <div class="ingest-grid">
-      ${ingestColHTML("wordlist","Wordlists","drop .txt / .lst / .dict / .gz — or any file")}
+      ${ingestColHTML("wordlist","Wordlists","drop .txt, .lst, .dict, .gz or any file")}
       ${ingestColHTML("rule","Rules","drop hashcat .rule lists")}
     </div>`;
   ingestWire("wordlist"); ingestWire("rule");
@@ -1655,6 +1901,47 @@ function renderIngest(){
 // throttled on the tick and forced after an upload. Distinct from the per-upload
 // (per-request) gauge above.
 let STORAGE_AT = 0;
+// ---- Cloud burst autoscaler status panel ----
+function cloudAgo(epoch){
+  if(!epoch) return "";
+  const s = Math.max(0, Math.floor(Date.now()/1000 - epoch));
+  if(s < 60) return s+"s ago";
+  if(s < 3600) return Math.floor(s/60)+"m ago";
+  if(s < 86400) return Math.floor(s/3600)+"h ago";
+  return Math.floor(s/86400)+"d ago";
+}
+async function refreshCloud(){
+  let st;
+  try{ st = await api("/cloud/status"); }catch{ return; }
+  const note = document.getElementById("cloudNote");
+  const body = document.getElementById("cloudBody");
+  if(!st || !st.enabled){
+    note.textContent = "disabled";
+    body.innerHTML = `<tr><td colspan="7" class="dim">Cloud bursting is off; enable it in <code>[cloud]</code> config with one or more pools.</td></tr>`;
+    return;
+  }
+  const pools = st.pools || [];
+  note.textContent = `${pools.length} pool${pools.length===1?"":"s"} · tick ${st.poll_secs}s`;
+  if(!pools.length){
+    body.innerHTML = `<tr><td colspan="7" class="dim">Enabled — no pools reporting yet.</td></tr>`;
+    return;
+  }
+  body.innerHTML = pools.map(p=>{
+    const prov = `<span style="border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--accent)">${esc(p.provider)}</span>`;
+    const owned = `<b>${p.owned}</b> <span class="dim">(${p.min}–${p.max})</span>`;
+    const running = p.running>0 ? `<span style="color:var(--good)">${p.running}</span>` : `<span class="dim">0</span>`;
+    const demand = p.pending>0
+      ? `<span style="color:var(--warn)">+${p.pending} needed</span> <span class="dim">· ${p.free} free</span>`
+      : `<span style="color:var(--good)">met</span> <span class="dim">· ${p.free} free</span>`;
+    let last = `<span class="dim">—</span>`;
+    if(p.last_action){
+      const dir = p.last_action==="scale_up" ? "▲" : "▼";
+      const col = p.last_action==="scale_up" ? "var(--good)" : "var(--busy)";
+      last = `<span style="color:${col}">${dir} ${esc(p.last_action.replace("_"," "))}${p.last_action_count?(" ×"+p.last_action_count):""}</span> <span class="dim">${cloudAgo(p.last_action_at)}</span>`;
+    }
+    return `<tr><td><b>${esc(p.name)}</b></td><td>${prov}</td><td>${esc(p.agent_pool)}</td><td>${owned}</td><td>${running}</td><td>${demand}</td><td>${last}</td></tr>`;
+  }).join("");
+}
 async function refreshStorage(force){
   const g=document.getElementById("totalGauge");
   if(!g) return;
@@ -1857,22 +2144,48 @@ async function submitJob(){
   if(mode==="other") mode=document.getElementById("hashModeOther").value;
   mode=parseInt(mode,10); if(Number.isNaN(mode)){ out.textContent="Pick a hash mode."; return; }
   const name=document.getElementById("jobName").value.trim() || SUBMIT_FILE.name || "web-job";
-  const attack=document.getElementById("attack").value;
-  let attack_mode, config={rule_file_ids:[], extra_args:[]};
-  if(attack==="wordlist"){
-    const wid=document.getElementById("wordlist").value;
-    if(!wid){ out.textContent="Pick a wordlist (or upload one via the API/CLI)."; return; }
-    attack_mode=0; config.wordlist_file_id=wid;
-    const rid=document.getElementById("rule").value; if(rid) config.rule_file_ids=[rid];
+  const amode=curArgMode();
+  let attack_mode, config;
+  if(amode==="full_custom"){
+    const cmd=document.getElementById("fullCommand").value.trim();
+    if(!cmd){ out.textContent="Enter a full hashcat command."; return; }
+    if(ARG_LAST && !ARG_LAST.ok){ out.textContent="Fix the command errors first."; return; }
+    // The server re-parses the command and derives attack mode + resources; the
+    // attack_mode sent here is a placeholder it overrides. Prefer the command's
+    // -m for the hashlist type so the server's -m/hashlist match check passes.
+    attack_mode=0;
+    config={rule_file_ids:[], extra_args:[], arg_mode:"full_custom", custom_raw:cmd};
+    if(ARG_LAST && ARG_LAST.derived && ARG_LAST.derived.hash_type!=null) mode=ARG_LAST.derived.hash_type;
   } else {
-    const mask=document.getElementById("mask").value.trim(); if(!mask){ out.textContent="Enter a mask."; return; }
-    attack_mode=3; config.mask=mask;
+    const sp=attackSpec();
+    attack_mode=sp.a;
+    config={rule_file_ids:[], extra_args:[]};
+    if(sp.w1){
+      const wid=document.getElementById("wordlist").value;
+      if(!wid){ out.textContent="Pick a wordlist (or upload one in Ingest)."; return; }
+      config.wordlist_file_id=wid;
+    }
+    if(sp.w2){
+      const wid2=document.getElementById("wordlist2").value;
+      if(!wid2){ out.textContent="Pick a second wordlist."; return; }
+      config.wordlist_file_id2=wid2;
+    }
+    if(sp.mask){
+      const mask=document.getElementById("mask").value.trim(); if(!mask){ out.textContent="Enter a mask."; return; }
+      config.mask=mask;
+    }
+    if(sp.rule){ const rid=document.getElementById("rule").value; if(rid) config.rule_file_ids=[rid]; }
+    if(amode==="semi_custom"){
+      if(ARG_LAST && !ARG_LAST.ok){ out.textContent="Fix the custom-flag errors first."; return; }
+      config.extra_args=(ARG_LAST && ARG_LAST.normalized) ? ARG_LAST.normalized : [];
+      config.arg_mode="semi_custom"; config.custom_raw=document.getElementById("customArgs").value;
+    }
   }
   const btn=document.getElementById("submitJobBtn"); btn.disabled=true; btn.textContent="Submitting…";
   out.title="";
   let step="create";
   try{
-    const hl=await api("/hashlists",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name+" hashes",hash_type:mode})});
+    const hl=await api("/hashlists",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name+" hashes",hash_type:mode,sensitive:document.getElementById("hlSensitive").checked})});
     step="import";
     await api("/hashlists/"+hl.id+"/hashes",{method:"POST",headers:{"Content-Type":"text/plain"},body:SUBMIT_FILE.text});
     step="queue";
@@ -1887,6 +2200,271 @@ async function submitJob(){
     out.title = err.detail || err.message || "";  // full detail on hover (space-saving tooltip)
   }
   finally{ btn.disabled=false; btn.textContent="Submit to agents"; }
+}
+
+// ---- v2.7 job flows: run again · history · speed up · hashlist sensitivity ----
+// Every value that reaches innerHTML goes through esc(); attributes are always
+// double-quoted (esc() covers & < > ").
+let HL = new Map(); // hashlist id -> HashlistView (for the sensitive flag)
+async function refreshHashlists(){
+  try{ const l=await api("/hashlists"); HL=new Map((l||[]).map(h=>[h.id,h])); }catch(e){}
+}
+async function setHashlistSensitive(id, on){
+  try{
+    const h=await api("/hashlists/"+id+"/sensitive",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({sensitive:!!on})});
+    HL.set(id,h);
+    flash(on?"hashlist marked sensitive — no further chunks go to cloud machines":"sensitive mark cleared");
+  }catch(err){ flash("could not change sensitivity: "+explainError(err),true); }
+  if(S.selJob && !S.selIsHist) renderDetailSummary(S.selJob);
+}
+function openFlow(title, html){
+  document.getElementById("flowTitle").textContent=title;
+  document.getElementById("flowBody").innerHTML=html;
+  document.getElementById("flowModal").style.display="flex";
+}
+function closeFlow(){ document.getElementById("flowModal").style.display="none"; document.getElementById("flowBody").innerHTML=""; }
+document.getElementById("flowClose").onclick=closeFlow;
+document.getElementById("flowModal").addEventListener("mousedown", e=>{ if(e.target.id==="flowModal") closeFlow(); });
+document.addEventListener("keydown", e=>{ if(e.key==="Escape" && document.getElementById("flowModal").style.display!=="none") closeFlow(); });
+
+const ATTACK_NAMES={0:"Wordlist",1:"Two wordlists joined",3:"Mask / brute-force",6:"Wordlist, then mask",7:"Mask, then wordlist"};
+function attackName(a){ return (ATTACK_NAMES[a]||"Attack")+" (-a "+a+")"; }
+// Number of positions in a mask: "?x" is one position, any other character is one.
+function maskLen(m){ let n=0; for(let i=0;i<m.length;i++){ if(m[i]==="?" && i+1<m.length) i++; n++; } return n; }
+function summaryMask(summary){ const t=String(summary||"").split(" ").find(p=>p.startsWith("mask=")); return t?t.slice(5):null; }
+// Keyspaces arrive as decimal strings and can exceed what a JS number holds.
+function fmtBig(dec){ const d=String(dec||""); if(!/^\d+$/.test(d)) return d;
+  if(d.length<=15) return Number(d).toLocaleString();
+  return d[0]+"."+d.slice(1,3)+" × 10^"+(d.length-1); }
+const KIND_LABEL={rerun:"re-run",extend:"extended"};
+
+// ---- history (lineage) ----
+async function openHistory(j){
+  openFlow("History · "+j.name, `<div class="dim">loading…</div>`);
+  let v; try{ v=await api("/jobs/"+j.id+"/lineage"); }
+  catch(err){ document.getElementById("flowBody").innerHTML=`<div class="flow-bad">${esc(explainError(err))}</div>`; return; }
+  const row=(e,self)=>{
+    const live=JOBS.some(x=>x.id===e.id);
+    const tag = self ? ` <span class="chip ok">this job</span>` : (e.lineage_kind&&KIND_LABEL[e.lineage_kind] ? ` <span class="dim">· ${esc(KIND_LABEL[e.lineage_kind])}</span>` : "");
+    const name = (live && !self) ? `<span class="lin-name link" data-id="${esc(e.id)}">${esc(e.name)}</span>` : `<span class="lin-name">${esc(e.name)}</span>`;
+    return `<div class="lin-row"><div>${name}${tag}</div><div class="s">${esc(attackName(e.attack_mode))} · ${esc(e.config_summary)}`+
+      ((e.searched_keyspace&&e.attack_mode===3)?` · keyspace ${esc(fmtBig(e.searched_keyspace))}`:"")+`</div></div>`;
+  };
+  const anc=v.ancestry||[], kids=v.children||[];
+  let h = anc.length ? row(anc[0],true) : "";
+  h += `<div class="lin-sec">Came from</div>`;
+  h += anc.length>1 ? anc.slice(1).map(e=>row(e,false)).join("") : `<div class="dim" style="font-size:12px">This is an original job. It was not re-run from another.</div>`;
+  h += `<div class="lin-sec">Re-run from this job</div>`;
+  h += kids.length ? kids.map(e=>row(e,false)).join("") : `<div class="dim" style="font-size:12px">No jobs have been re-run from this one.</div>`;
+  if(can("submit_jobs")) h += `<div class="flow-actions" style="margin-top:12px"><button class="go" id="linRerun">Run this job again</button></div>`;
+  const b=document.getElementById("flowBody"); b.innerHTML=h;
+  [...b.querySelectorAll(".lin-name.link")].forEach(el=>el.onclick=()=>{ closeFlow(); selectJob(el.getAttribute("data-id")); });
+  const rr=document.getElementById("linRerun"); if(rr) rr.onclick=()=>openRerun(j);
+}
+
+// ---- error diagnosis (GET /jobs/{id}/diagnosis) ----
+// Clicking an "error" state opens why the job failed and what to try. Capture
+// phase, so the click doesn't also select the table row underneath.
+document.addEventListener("click", e=>{
+  const b=e.target.closest && e.target.closest("button.state-link[data-diag]"); if(!b) return;
+  e.preventDefault(); e.stopPropagation();
+  openDiagnosis(b.getAttribute("data-diag"));
+}, true);
+// Escape first, then turn `backticked` text into <code>; the text is already safe.
+function diagText(t){ return esc(t).replace(/`([^`]+)`/g,"<code>$1</code>"); }
+async function openDiagnosis(id){
+  const known=JOBS.find(x=>x.id===id)||JOB_HIST.find(x=>x.id===id);
+  openFlow("Why this job failed"+(known?" · "+known.name:""), `<div class="dim">loading…</div>`);
+  let v; try{ v=await api("/jobs/"+id+"/diagnosis"); }
+  catch(err){ document.getElementById("flowBody").innerHTML=`<div class="flow-bad">${esc(explainError(err))}</div>`; return; }
+  document.getElementById("flowTitle").textContent="Why this job failed · "+v.name;
+  let h="";
+  h += `<div class="lin-sec">What happened</div>`;
+  h += v.error ? `<div class="diag-err">${esc(v.error)}</div>`
+               : `<div class="dim" style="font-size:12px">The job has no recorded error message.</div>`;
+  if(v.finished_at) h += `<div class="dim" style="font-size:11px">stopped ${esc(new Date(v.finished_at).toLocaleString())}</div>`;
+  const ds=v.diagnoses||[];
+  if(ds.length){
+    h += `<div class="lin-sec">${ds.length>1?"Likely causes":"Likely cause"}</div>`;
+    h += ds.map(d=>`<div class="diag-cause"><div class="t">${esc(d.title)}</div><div class="c">${diagText(d.cause)}</div>`+
+      `<div class="dim" style="font-size:11px">Try:</div><ol>${(d.fixes||[]).map(f=>`<li>${diagText(f)}</li>`).join("")}</ol></div>`).join("");
+  }
+  const cs=v.chunks||[];
+  if(cs.length){
+    h += `<div class="lin-sec">Failed chunks (${cs.length})</div>`;
+    h += `<table class="diag-chunks"><tr><th>keyspace</th>${canSeeAgent()?"<th>agent</th>":""}<th>tries</th><th>last error</th></tr>`+
+      cs.map(c=>`<tr><td class="num">${shortNum(c.keyspace_offset)}..${shortNum(c.keyspace_offset+c.keyspace_len)}</td>`+
+        (canSeeAgent()?`<td>${esc(c.agent||"—")}</td>`:"")+
+        `<td class="num">${esc(c.failures)}</td>`+
+        `<td><details><summary>${esc(String(c.error).split("\n")[0])}</summary><pre>${esc(c.error)}</pre></details></td></tr>`).join("")+
+      `</table>`;
+  } else if(v.archived){
+    h += `<div class="flow-note" style="margin-top:10px">This job was cleared from the queue, so only its job-level error is kept, not the detail of each chunk.</div>`;
+  }
+  h += `<div class="flow-actions" style="margin-top:12px"><button class="iconbtn" id="diagCopy" title="copy the error and chunk detail, e.g. for a ticket">Copy details</button>`;
+  const live=JOBS.find(x=>x.id===id);
+  if(live && can("submit_jobs")) h += `<button class="go" id="diagRerun">Run this job again</button>`;
+  h += `</div>`;
+  const b=document.getElementById("flowBody"); b.innerHTML=h;
+  document.getElementById("diagCopy").onclick=async()=>{
+    const txt=[`flamejob job ${v.job_id} (${v.name}) · state ${v.state}`, v.error?`error:\n${v.error}`:"",
+      ...cs.map(c=>`chunk ${c.keyspace_offset}+${c.keyspace_len} on ${c.agent||"?"} · ${c.failures} failure(s):\n${c.error}`)
+    ].filter(Boolean).join("\n\n");
+    try{ await navigator.clipboard.writeText(txt); flash("copied"); }
+    catch(e){ flash("couldn't copy — select the text instead", true); }
+  };
+  const rr=document.getElementById("diagRerun"); if(rr) rr.onclick=()=>openRerun(live);
+}
+
+// ---- run again (re-run / extend) ----
+let RR={timer:null, seq:0};
+async function openRerun(j){
+  openFlow("Run again · "+j.name, `<div class="dim">loading…</div>`);
+  // The job's own attack + mask come from its lineage entry (JobView has no config).
+  let self=null; try{ const v=await api("/jobs/"+j.id+"/lineage"); self=(v.ancestry||[])[0]||null; }catch(e){}
+  const pmask = self ? summaryMask(self.config_summary) : null;
+  const plen = pmask ? maskLen(pmask) : 0;
+  const files = await api("/files").then(f=>f.filter(x=>x.kind==="wordlist")).catch(()=>[]);
+  const wopts = `<option value="">(keep this job's)</option>`+files.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
+  const curA = self ? self.attack_mode : 3;
+  const aopts = [0,3,1,6,7].map(a=>`<option value="${a}"${a===curA?" selected":""}>${esc(attackName(a))}</option>`).join("");
+  document.getElementById("flowBody").innerHTML = `
+    <p class="modal-sub">Creates a new job on the same hashlist${self?` (now: ${esc(attackName(self.attack_mode))})`:""}. It counts as a new job against your group's limit.</p>
+    <div class="flow-opts" id="rrHow">
+      <label class="flow-opt on"><input type="radio" name="rrHow" value="same" checked><span>Same again<span class="d">Run it exactly as before. Useful after adding hashes.</span></span></label>
+      <label class="flow-opt${pmask?"":" off"}"><input type="radio" name="rrHow" value="longer"${pmask?"":" disabled"}><span>Longer passwords<span class="d">${pmask?`This job's mask has ${plen} position${plen===1?"":"s"}. Go further without repeating that work.`:"Only for jobs that use a mask."}</span></span></label>
+      <label class="flow-opt"><input type="radio" name="rrHow" value="attack"><span>Different attack or inputs<span class="d">Change the attack, the wordlists or the mask.</span></span></label>
+    </div>
+    <div class="flow-grid" id="rrLonger" style="display:none">
+      <div class="fld"><label for="rrLen">Longest length to try</label><input id="rrLen" type="number" min="${plen+1}" value="${plen+1}"></div>
+      <div class="fld"><label for="rrRange">Lengths covered</label><select id="rrRange"><option value="only">Only that length</option><option value="range">Every length from ${plen+1} up to it</option></select></div>
+    </div>
+    <div class="flow-grid" id="rrAttack" style="display:none">
+      <div class="fld wide"><label for="rrA">Attack</label><select id="rrA">${aopts}</select></div>
+      <div class="fld" id="rrW1Fld"><label for="rrW1">Wordlist</label><select id="rrW1">${wopts}</select></div>
+      <div class="fld" id="rrW2Fld"><label for="rrW2">Second wordlist</label><select id="rrW2">${wopts}</select></div>
+      <div class="fld wide" id="rrMaskFld"><label for="rrMask">Mask</label><input id="rrMask" placeholder="${pmask?"(keep this job's)":"?d?d?d?d"}" style="font-family:var(--mono)"></div>
+    </div>
+    <div class="flow-prev" id="rrPrev"><span class="dim">checking…</span></div>
+    <div class="flow-grid"><div class="fld wide"><label for="rrReason">Note for the audit log (optional)</label><input id="rrReason" maxlength="200"></div></div>
+    <div class="flow-actions"><button class="go" id="rrGo" disabled>Start job</button><button class="iconbtn" id="rrCancel">Cancel</button></div>
+    <div class="result" id="rrOut"></div>`;
+  const how=()=> (document.querySelector('input[name="rrHow"]:checked')||{}).value||"same";
+  const body=()=>{
+    const b={}; const h=how();
+    if(h==="longer"){ b.extend_to_len=parseInt(document.getElementById("rrLen").value,10)||plen+1; b.extend_increment=document.getElementById("rrRange").value==="range"; }
+    if(h==="attack"){
+      const a=parseInt(document.getElementById("rrA").value,10); const sp=Object.values(ATTACK_SPEC).find(x=>x.a===a)||{};
+      b.attack_mode=a;
+      const w1=document.getElementById("rrW1").value, w2=document.getElementById("rrW2").value, m=document.getElementById("rrMask").value.trim();
+      if(sp.w1 && w1) b.wordlist_file_id=w1;
+      if(sp.w2 && w2) b.wordlist_file_id2=w2;
+      if(sp.mask && m) b.mask=m;
+    }
+    const why=document.getElementById("rrReason").value.trim(); if(why) b.reason=why;
+    return b;
+  };
+  const sync=()=>{
+    const h=how();
+    [...document.querySelectorAll("#rrHow .flow-opt")].forEach(l=>l.classList.toggle("on", l.querySelector("input").checked));
+    document.getElementById("rrLonger").style.display = h==="longer"?"grid":"none";
+    document.getElementById("rrAttack").style.display = h==="attack"?"grid":"none";
+    if(h==="attack"){ const a=parseInt(document.getElementById("rrA").value,10); const sp=Object.values(ATTACK_SPEC).find(x=>x.a===a)||{};
+      showFld("rrW1Fld",!!sp.w1); showFld("rrW2Fld",!!sp.w2); showFld("rrMaskFld",!!sp.mask); }
+    clearTimeout(RR.timer); RR.timer=setTimeout(preview,250);
+  };
+  async function preview(){
+    const seq=++RR.seq; const prev=document.getElementById("rrPrev"), go=document.getElementById("rrGo"); if(!prev) return;
+    go.disabled=true;
+    try{
+      const r=await api("/jobs/"+j.id+"/rerun",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign(body(),{preview:true}))});
+      if(seq!==RR.seq || !document.getElementById("rrPrev")) return;
+      let h=`<b>Before you start</b><br>`;
+      h += r.effective_mask ? `Mask: <span class="mono">${esc(r.effective_mask)}</span><br>` : "";
+      // The preview figure is the mask's keyspace, so it is only the whole story for a pure mask attack.
+      const sent=body(); const resultA = sent.attack_mode!=null ? sent.attack_mode : curA;
+      h += (r.new_keyspace_preview && resultA===3) ? `Passwords to try: <b>${esc(fmtBig(r.new_keyspace_preview))}</b><br>` : `<span class="dim">The number of passwords to try is worked out when the job starts.</span><br>`;
+      h += r.provenance ? `<span class="dim">${esc(r.provenance)}</span><br>` : "";
+      h += (r.warnings||[]).map(w=>`<span class="flow-warn">⚠ ${esc(w)}</span><br>`).join("");
+      prev.innerHTML=h; go.disabled=false;
+    }catch(err){
+      if(seq!==RR.seq || !document.getElementById("rrPrev")) return;
+      prev.innerHTML=`<span class="flow-bad">Can't run it this way: ${esc(err.detail||explainError(err))}</span>`;
+    }
+  }
+  document.getElementById("flowBody").querySelectorAll("input,select").forEach(el=>{ el.addEventListener("input",sync); el.addEventListener("change",sync); });
+  document.getElementById("rrCancel").onclick=closeFlow;
+  document.getElementById("rrGo").onclick=async()=>{
+    const go=document.getElementById("rrGo"), out=document.getElementById("rrOut"); go.disabled=true; out.textContent="";
+    try{
+      const r=await api("/jobs/"+j.id+"/rerun",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
+      closeFlow(); flash("started "+((r.job&&r.job.name)||"the new job")); await tick();
+      if(r.job && JOBS.some(x=>x.id===r.job.id)) selectJob(r.job.id);
+    }catch(err){ out.style.color="var(--bad)"; out.textContent=err.detail||explainError(err); go.disabled=false; }
+  };
+  sync();
+}
+
+// ---- speed up (scale: widen locally and/or rent cloud machines) ----
+async function openScale(j){
+  openFlow("Speed up · "+j.name, `<div class="dim">loading…</div>`);
+  await refreshHashlists();
+  const hl=HL.get(j.hashlist_id); const sensitive=!!(hl&&hl.sensitive);
+  let cloud=""; let pools=[];
+  if(!can("manage_cloud")){
+    cloud=`<div class="flow-note">Renting cloud machines needs the cloud-management capability, which your role does not have.</div>`;
+  } else if(sensitive){
+    cloud=`<div class="flow-note"><b>Cloud machines can't be used for this job.</b> Its hashlist is marked sensitive, so it stays on your own machines. Clear the mark on the job if it was set by mistake.</div>`;
+  } else {
+    const st=await api("/cloud/status").catch(()=>null);
+    const ap=await api("/admin/pools").catch(()=>[]);
+    pools=((st&&st.enabled&&st.pools)||[]).map(p=>{ const m=(ap||[]).find(x=>x.name===p.agent_pool); return m?{id:m.id,label:p.name+" · "+p.provider+" · up to "+p.max+" machines",max:p.max}:null; }).filter(Boolean);
+    if(!pools.length){
+      cloud=`<div class="flow-note">No cloud pool is available: the cloud autoscaler is off or has no pools configured.</div>`;
+    } else {
+      cloud=`<label class="flow-opt" id="scCloudOpt"><input type="checkbox" id="scCloud"><span>Rent cloud machines for this job<span class="d">Costs money. The work and the hashes leave your network and run on rented hardware. Renting stops when the job finishes or is nearly done.</span></span></label>
+        <div class="flow-grid" id="scCloudFlds" style="display:none">
+          <div class="fld wide"><label for="scPool">Cloud pool</label><select id="scPool">${pools.map(p=>`<option value="${esc(p.id)}" data-max="${esc(p.max)}">${esc(p.label)}</option>`).join("")}</select></div>
+          <div class="fld"><label for="scMax">Rent at most (machines)</label><input id="scMax" type="number" min="1" value="1"></div>
+          <div class="fld"><label for="scSpend">Spend no more than</label><input id="scSpend" type="number" min="1" step="1" placeholder="amount"></div>
+        </div>`;
+    }
+  }
+  document.getElementById("flowBody").innerHTML = `
+    <p class="modal-sub">${Math.round((+j.progress||0)*100)}% done${j.est_completion?` · about ${esc(fmtEta(j.est_completion))} left at the current speed`:""}.</p>
+    <div class="flow-opts">
+      <label class="flow-opt on"><input type="checkbox" id="scLocal" checked><span>Use more of our own machines<span class="d">Free machines pick this job up sooner. Other groups keep their fair share. No cost.</span></span></label>
+      ${cloud}
+    </div>
+    <div class="flow-grid"><div class="fld wide"><label for="scReason">Reason (saved in the audit log)</label><input id="scReason" maxlength="200" value="dashboard speed-up"></div></div>
+    <div class="flow-actions"><button class="go" id="scGo">Speed up</button><button class="iconbtn" id="scCancel">Cancel</button></div>
+    <div class="result" id="scOut"></div>`;
+  const cb=document.getElementById("scCloud");
+  const label=()=>{ const go=document.getElementById("scGo"); const sp=cb&&cb.checked?parseFloat(document.getElementById("scSpend").value):NaN;
+    go.textContent = (cb&&cb.checked&&sp>0) ? "Speed up, spend up to "+sp : "Speed up"; };
+  if(cb){ cb.onchange=()=>{ document.getElementById("scCloudFlds").style.display=cb.checked?"grid":"none"; document.getElementById("scCloudOpt").classList.toggle("on",cb.checked); label(); };
+    document.getElementById("scSpend").oninput=label; }
+  document.getElementById("scLocal").onchange=e=>e.target.closest(".flow-opt").classList.toggle("on",e.target.checked);
+  document.getElementById("scCancel").onclick=closeFlow;
+  document.getElementById("scGo").onclick=async()=>{
+    const out=document.getElementById("scOut"); out.style.color="var(--bad)"; out.textContent="";
+    const b={ reason: document.getElementById("scReason").value.trim() || "dashboard speed-up" };
+    if(document.getElementById("scLocal").checked) b.add_local=true;
+    if(cb && cb.checked){
+      const mi=parseInt(document.getElementById("scMax").value,10), ms=parseFloat(document.getElementById("scSpend").value);
+      if(!(mi>=1)){ out.textContent="Enter how many machines to rent at most."; return; }
+      if(!(ms>0)){ out.textContent="Enter a spending limit."; return; }
+      b.burst={pool_id:document.getElementById("scPool").value, max_instances:mi, max_spend:ms};
+    }
+    if(!b.add_local && !b.burst){ out.textContent="Choose at least one way to speed the job up."; return; }
+    const go=document.getElementById("scGo"); go.disabled=true;
+    try{
+      const r=await api("/jobs/"+j.id+"/scale",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+      closeFlow();
+      flash((r.widened_local?"using more of our own machines":"")+(r.widened_local&&r.burst?" · ":"")+(r.burst?"renting up to "+r.burst.max_instances+" cloud machine(s), spend cap "+r.burst.max_spend:"") || "no change");
+      tick();
+    }catch(err){ out.textContent=err.detail||explainError(err); go.disabled=false; }
+  };
 }
 
 // ---- API keys modal (opened from the username) ----
@@ -2265,7 +2843,7 @@ async function openPinMenu(job, anchor){
   let html=`<div class="pm-head">Pin "${esc(job.name)}" to agent</div>`;
   html+=`<button data-act="unpin" class="${job.pinned_agent_id?"":"pm-current"}"><span>Auto (any agent)</span>${job.pinned_agent_id?"":"<span>✓</span>"}</button>`;
   html+=`<div class="pm-sep"></div>`;
-  if(!PIN_AGENTS.length){ html+=`<div class="pm-head" style="text-transform:none">no agents enrolled</div>`; }
+  if(!PIN_AGENTS.length){ html+=`<div class="pm-head">no agents enrolled</div>`; }
   for(const a of PIN_AGENTS){
     const cur=a.id===job.pinned_agent_id;
     html+=`<button data-act="pin" data-agent="${esc(a.id)}" class="${cur?"pm-current":""}">`+

@@ -37,6 +37,7 @@ class Capability(str, Enum):
     MANAGE_AGENTS = "manage_agents"
     MANAGE_SETTINGS = "manage_settings"
     MANAGE_SCHEDULING = "manage_scheduling"
+    MANAGE_CLOUD = "manage_cloud"
 
 
 _C = Capability
@@ -56,6 +57,7 @@ _ROLE_CAPS: dict[Role, tuple[Capability, ...]] = {
         _C.MANAGE_AGENTS,
         _C.MANAGE_SETTINGS,
         _C.MANAGE_SCHEDULING,
+        _C.MANAGE_CLOUD,
     ),
     Role.ADMIN: (
         _C.MANAGE_USERS,
@@ -65,6 +67,7 @@ _ROLE_CAPS: dict[Role, tuple[Capability, ...]] = {
         _C.INGEST,
         _C.VIEW_DIRECTORY_CONFIG,
         _C.MANAGE_SCHEDULING,
+        _C.MANAGE_CLOUD,
     ),
     Role.OPERATOR: (
         _C.SUBMIT_JOBS,
@@ -80,6 +83,13 @@ _ROLE_CAPS: dict[Role, tuple[Capability, ...]] = {
 def roles_have(roles: list[Role], cap: Capability) -> bool:
     """True if any of the roles grants the capability (any-of union)."""
     return any(r.has(cap) for r in roles)
+
+
+def can_grant_role(granter: list[Role], target: Role) -> bool:
+    """Whether a caller holding ``granter`` may assign ``target`` to a user: only a
+    superadmin may grant superadmin; the other roles are grantable by anyone who can
+    manage users (v2.7.2)."""
+    return target is not Role.SUPERADMIN or Role.SUPERADMIN in granter
 
 
 class JobState(str, Enum):

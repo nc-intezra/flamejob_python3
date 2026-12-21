@@ -23,6 +23,8 @@ from flamejob_server.app import create_app
 from flamejob_server.auth import api_key_hash, issue_token
 from flamejob_server.config import AuthCfg, Config, DatabaseCfg, SchedulerCfg
 from flamejob_server.crypto import Cipher
+from flamejob_server.dashboard import render_dashboard
+from flamejob_server.listeners import dashboard_app
 from helpers import MIGRATIONS_DIR as _MIGRATIONS
 from helpers import swap_db as _swap_db
 
@@ -152,7 +154,7 @@ async def test_healthz(client: tuple[AsyncClient, Config]) -> None:
     c, _ = client
     r = await c.get("/healthz")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    assert r.text == "ok"  # plain text, as the Rust server answers
 
 
 async def test_me_jwt_and_apikey(client: tuple[AsyncClient, Config]) -> None:
@@ -173,7 +175,7 @@ async def test_unauthenticated_is_401(client: tuple[AsyncClient, Config]) -> Non
     c, _ = client
     r = await c.get("/auth/me")
     assert r.status_code == 401
-    assert r.headers["content-type"].startswith("application/problem+json")
+    assert r.headers["content-type"].startswith("application/json")
 
 
 async def test_jobs_requires_view_jobs(client: tuple[AsyncClient, Config]) -> None:
@@ -206,7 +208,7 @@ async def test_get_job_and_404(client: tuple[AsyncClient, Config]) -> None:
 
     r404 = await c.get(f"/jobs/{uuid.uuid4()}", headers=_auth(cfg, [Role.VIEWER]))
     assert r404.status_code == 404
-    assert r404.headers["content-type"].startswith("application/problem+json")
+    assert r404.headers["content-type"].startswith("application/json")
 
 
 async def test_job_tasks_and_history(client: tuple[AsyncClient, Config]) -> None:
@@ -290,11 +292,12 @@ async def test_devices_and_history(client: tuple[AsyncClient, Config]) -> None:
     assert hist[0]["hashrate"] == 123456
 
 
-async def test_dashboard_served(client: tuple[AsyncClient, Config]) -> None:
-    c, _ = client
-    r = await c.get("/")
-    assert r.status_code == 200
-    assert r.headers["content-type"].startswith("text/html")
-    body = r.text
-    assert '"__FJCFG__"' not in body  # placeholder substituted
-    assert '"apiPort"' in body and '"uploadLimit"' in body
+async def test_dashboard_is_the_release_page_with_config() -> None:
+    page = render_dashboard(Config())
+    assert "__FJCFG__" not in page
+    assert '"apiPort": 8443' in page
+    transport = ASGITransport(app=dashboard_app(page))
+    async with AsyncClient(transport=transport, base_url="http://t") as c:
+        r = await c.get("/")
+        assert r.status_code == 200 and r.text == page
+        assert (await c.get("/healthz")).text == "ok"

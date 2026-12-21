@@ -1,22 +1,19 @@
 """Admin endpoints: POST /admin/users (ManageUsers).
 
-Security fix folded in (D4):
-- FJ-005 (role-grant ceiling): the Rust ``create_user`` inserts whatever roles
-  the body names, so a bare ManageUsers holder could mint a Superadmin. Here a
-  caller may grant only roles **strictly below** their own highest role rank
-  (Superadmin > Admin > Operator > Viewer) — nobody escalates to or beyond their
-  own level, and no one creates a Superadmin through the API. Audited.
+FJ-005: only a superadmin may grant superadmin; an admin may grant the other roles
+(the rule Rust adopted in v2.7.2). A refused grant is audited too.
 """
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 import asyncpg
 from fastapi import APIRouter, Depends, status
 
 from flamejob_api.schemas import UserCreate
-from flamejob_core import Capability, Role
+from flamejob_core import Capability, can_grant_role
 
 from .audit import audit
 from .auth import AuthUser, hash_password
@@ -25,20 +22,6 @@ from .errors import BadRequest, Forbidden
 
 router = APIRouter(tags=["admin"])
 _manage_users = require(Capability.MANAGE_USERS)
-
-# FJ-005 privilege ordering. Server-side policy (not in the Rust model), so it
-# lives here rather than in flamejob_core, which stays a faithful port of model.rs.
-_ROLE_RANK: dict[Role, int] = {
-    Role.VIEWER: 0,
-    Role.OPERATOR: 1,
-    Role.ADMIN: 2,
-    Role.SUPERADMIN: 3,
-}
-
-
-def _caller_rank(user: AuthUser) -> int:
-    return max((_ROLE_RANK[r] for r in user.roles), default=-1)
-
 
 @router.post("/admin/users", status_code=status.HTTP_201_CREATED)
 async def create_user(
@@ -50,16 +33,21 @@ async def create_user(
     if not username:
         raise BadRequest("username is required")
 
-    # FJ-005: cannot grant a role at or above the caller's own rank.
-    ceiling = _caller_rank(user)
-    over = [r for r in body.roles if _ROLE_RANK[r] >= ceiling]
-    if over:
-        raise Forbidden(
-            "cannot grant a role at or above your own: " + ", ".join(r.value for r in over)
+    denied = next((r for r in body.roles if not can_grant_role(user.roles, r)), None)
+    if denied is not None:
+        await audit(
+            pool,
+            user.id,
+            "user.create",
+            "user",
+            username,
+            outcome="denied",
+            detail={"reason": "role grant above caller's authority", "role": denied.value},
         )
+        raise Forbidden("only a superadmin can grant the superadmin role")
 
     user_id = uuid4()
-    pw_hash = hash_password(body.password)
+    pw_hash = await asyncio.to_thread(hash_password, body.password)
     async with pool.acquire() as conn, conn.transaction():
         try:
             await conn.execute(
@@ -71,7 +59,7 @@ async def create_user(
             )
         except asyncpg.UniqueViolationError as exc:
             raise BadRequest("username already exists") from exc
-        for role in body.roles:
+        for role in dict.fromkeys(body.roles):
             await conn.execute(
                 "INSERT INTO user_roles (user_id, role) VALUES ($1, $2::role)",
                 user_id,

@@ -53,6 +53,7 @@ class AgentTask(BaseModel):
     hashes: list[str]
     mask: str | None = None
     wordlist: UUID | None = None
+    wordlist2: UUID | None = None  # second wordlist, for combinator (-a 1)
     rules: list[UUID] = Field(default_factory=list)
     keyspace_offset: int
     keyspace_len: int
@@ -85,6 +86,8 @@ class Hello(BaseModel):
     name: str
     cert_pem: str
     os: str = ""
+    # Launch-time cloud correlation token (v2.7.0); on-prem agents omit it.
+    instance_token: str | None = None
 
 
 class Ready(BaseModel):
@@ -96,6 +99,7 @@ class Keyspace(BaseModel):
     type: Literal["keyspace"] = "keyspace"
     req_id: UUID
     value: int
+    error: str | None = None  # why the probe failed (value is then 0)
 
 
 class Progress(BaseModel):
@@ -123,6 +127,7 @@ class TaskDone(BaseModel):
     type: Literal["task_done"] = "task_done"
     task_id: UUID
     state: str
+    error: str | None = None
 
 
 class AgentError(BaseModel):

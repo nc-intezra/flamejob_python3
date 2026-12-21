@@ -31,11 +31,6 @@ are unbounded, so the overflow-safety is moot, but the ``ceil_div`` spelling and
 the saturating/clamping semantics are preserved verbatim for behavioural fidelity
 with the Rust source (and the shared interface contract).
 
-**Mirror status:** this is the pure Phase-2 core the v2.7.0 build plan (§6) asks
-the port to mirror. The scheduler wiring that *drives* this module (the reservoir
-draw replacing ``plan_chunks`` in ``_fill_fleet``, plus the ``FanoutMode`` /
-``tasks.started_at`` plumbing) is deferred until the port's scheduler reaches
-reservoir parity — see the PR description's gap report.
 """
 
 from __future__ import annotations
@@ -307,7 +302,8 @@ class Reservoir:
         parents = [c for c in self.in_flight if not c.speculative]
         if not parents:
             return None
-        parent = max(parents, key=lambda c: max(c.range.end - c.progress_offset, 0))
+        # Rust's max_by_key keeps the last of equal maxima; Python's max the first.
+        parent = max(reversed(parents), key=lambda c: max(c.range.end - c.progress_offset, 0))
         remaining = max(parent.range.end - parent.progress_offset, 0)
         if remaining < 2:
             return None

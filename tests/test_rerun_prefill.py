@@ -15,14 +15,12 @@ from flamejob_server.rerun_prefill import (
     AvailableResources,
     ExtendStyle,
     RerunOverrides,
-    SecondResource,
-    check_mode_escalation,
+    check_attack_inputs,
     mask_keyspace,
     merge_config,
     optimized_cap_warning,
     order_ancestry,
     plan_length_extension,
-    second_resource_for,
 )
 
 _NO_CARDS = (0, 0, 0, 0)
@@ -201,34 +199,32 @@ def test_optimized_cap_warns_on_wordlist_hybrid_escalation() -> None:
     assert optimized_cap_warning(0, None, False, 0) is None
 
 
-# ---- 4. Mode-escalation arity ----
+# ---- 4. Per-attack inputs ----
 
 
-def test_escalation_requires_second_wordlist_for_combinator() -> None:
-    no2 = AvailableResources(has_wordlist1=True, has_wordlist2=False, has_mask=True)
-    has2 = AvailableResources(has_wordlist1=True, has_wordlist2=True, has_mask=True)
-    assert check_mode_escalation(1, no2) is not None  # -a 1 needs dict2
-    assert check_mode_escalation(1, has2) is None
-    assert check_mode_escalation(7, no2) is not None  # -a 7 needs dict2 slot
-    assert check_mode_escalation(7, has2) is None
-
-
-def test_escalation_hybrid_6_requires_mask_and_wordlist() -> None:
-    no_mask = AvailableResources(has_wordlist1=True, has_wordlist2=False, has_mask=False)
-    assert check_mode_escalation(6, no_mask) is not None  # -a 6 needs a mask
-    with_mask = AvailableResources(has_wordlist1=True, has_wordlist2=False, has_mask=True)
-    assert check_mode_escalation(6, with_mask) is None
-    bare = AvailableResources(has_wordlist1=False, has_wordlist2=False, has_mask=False)
-    assert check_mode_escalation(0, bare) is not None  # -a 0 needs a wordlist
-    assert check_mode_escalation(3, bare) is None  # -a 3 mask never needs a dict
-
-
-def test_second_resource_mapping_matches_order_positionals_arity() -> None:
-    assert second_resource_for(0) == SecondResource.NONE
-    assert second_resource_for(3) == SecondResource.NONE
-    assert second_resource_for(1) == SecondResource.WORDLIST
-    assert second_resource_for(6) == SecondResource.MASK
-    assert second_resource_for(7) == SecondResource.WORDLIST
+@pytest.mark.parametrize(
+    ("mode", "w1", "w2", "mask", "rules", "ok"),
+    [
+        (0, True, False, False, False, True),
+        (0, True, False, False, True, True),
+        (0, False, False, True, False, False),
+        (1, True, True, False, False, True),
+        (1, True, False, True, False, False),
+        (1, True, True, False, True, False),  # rules only go with -a 0
+        (3, False, False, True, False, True),
+        (3, True, False, False, False, False),
+        (6, True, False, True, False, True),
+        (6, True, False, False, False, False),
+        (7, True, False, True, False, True),
+        (7, False, False, True, False, False),
+        (9, True, True, True, False, False),
+    ],
+)
+def test_attack_inputs(
+    mode: int, w1: bool, w2: bool, mask: bool, rules: bool, ok: bool
+) -> None:
+    problem = check_attack_inputs(mode, AvailableResources(w1, w2, mask), rules)
+    assert (problem is None) is ok, problem
 
 
 # ---- 5. Lineage-chain walk ----

@@ -5,16 +5,8 @@ The ``postgres``-marked test applies them to a live database and re-runs
 idempotently; it is skipped unless ``FLAMEJOB_TEST_DSN`` is set (CI wires this to
 a Postgres service).
 
-NOTE — the 0013 gap. The port tracks an older Rust baseline (v2.2.0) and has
-mirrored migrations 0001-0012. Rust's 0013 (``0013_current_devices_agent``, the
-v2.4.0 cloud-autoscaler era) has not yet been ported. The v2.7.0 re-run/fan-out
-mirror adds 0014 (job lineage) and 0015 (speculative chunks) **byte-for-byte from
-the Rust repo** (keeping the files identical is the invariant that lets the Python
-server run against the same Postgres), which leaves a numbering gap at 0013 until
-the v2.4.0 port lands. The sqlx-ledger-aware runner applies by version ascending
-and tolerates the gap; 0014/0015 touch only ``jobs``/``tasks`` (no dependency on
-0013's schema). This set is therefore asserted explicitly, not as a contiguous
-range.
+The files are byte-for-byte the Rust release's: both servers verify the same
+checksums in the same ledger.
 """
 
 from __future__ import annotations
@@ -30,8 +22,7 @@ from flamejob_db.pool import create_pool
 from helpers import MIGRATIONS_DIR as _MIGRATIONS
 from helpers import swap_db as _swap_db
 
-# 0001..0012 then 0014, 0015 (0013 not yet ported — see the module docstring).
-_EXPECTED_VERSIONS = [*range(1, 13), 14, 15]
+_EXPECTED_VERSIONS = list(range(1, 18))
 
 
 def test_migrations_load_in_order() -> None:

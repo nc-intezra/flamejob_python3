@@ -1,43 +1,98 @@
-"""FastAPI application factory + entrypoint. Phase 1 read surface.
-
-Wires the asyncpg pool over the app lifespan, CORS from ``[web].allowed_origins``,
-the RFC-7807 error handlers, and the read routers. FastAPI generates the OpenAPI
-document (replacing utoipa) at ``/openapi.json`` and the docs UI at ``/docs``.
-"""
+"""The control plane's FastAPI application."""
 
 from __future__ import annotations
 
-import importlib.metadata
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
+import asyncpg
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.websockets import WebSocket
 
+from flamejob_api.schemas import CloudPoolStatusView, DeviceView
 from flamejob_db import create_pool
 
+from . import (
+    routes_admin,
+    routes_agent,
+    routes_auth,
+    routes_files,
+    routes_hashlists,
+    routes_job_writes,
+    routes_jobs,
+    routes_meta,
+    routes_pools,
+    routes_preempt,
+    routes_rerun,
+    routes_settings,
+    routes_telemetry,
+)
+from .cloud.scaler import Autoscaler
 from .config import Config
 from .crypto import Cipher, key_from_config
-from .dashboard import dashboard_router
+from .directory import routes as routes_directory
 from .errors import install_error_handlers
+from .events import EventBus
 from .hub import AgentHub
-from .routes_admin import router as admin_router
-from .routes_agent import router as agent_router
-from .routes_auth import router as auth_router
-from .routes_files import router as files_router
-from .routes_hashlists import router as hashlists_router
-from .routes_job_writes import router as job_writes_router
-from .routes_jobs import router as jobs_router
-from .routes_preempt import router as preempt_router
-from .routes_telemetry import router as telemetry_router
-from .runtime import SchedulerSupervisor
+from .listeners import SiteHttps
+from .metrics import Metrics
+from .ratelimit import LoginThrottle
+from .runtime import Leader, PeriodicTask, Service
+from .scheduler import Scheduler
+from .telemetry import Collector
+from .version import version
+
+_ROUTERS = (
+    routes_meta,
+    routes_auth,
+    routes_admin,
+    routes_settings,
+    routes_directory,
+    routes_pools,
+    routes_jobs,
+    routes_job_writes,
+    routes_rerun,
+    routes_preempt,
+    routes_hashlists,
+    routes_files,
+    routes_telemetry,
+    routes_agent,
+)
 
 
-def _version() -> str:
-    try:
-        return importlib.metadata.version("flamejob")
-    except importlib.metadata.PackageNotFoundError:
-        return "0.0.0"
+def _leader(app: FastAPI, cfg: Config, pool: asyncpg.Pool) -> Leader:
+    state = app.state
+    burst_demand: dict[UUID, int] = {}
+
+    def services() -> list[Service]:
+        out: list[Service] = [
+            Scheduler(
+                pool,
+                cfg,
+                state.hub,
+                state.cipher,
+                events=state.events,
+                metrics=state.metrics,
+                burst_demand=burst_demand,
+            )
+        ]
+        if cfg.telemetry.enabled:
+            collector = Collector(pool, state.metrics, state.devices)
+            interval = max(cfg.telemetry.sample_interval_secs, 1)
+            out.append(PeriodicTask("telemetry", interval, collector.tick))
+        if cfg.cloud.enabled and cfg.cloud.pools:
+            scaler = Autoscaler(pool, cfg, state.hub, burst_demand, state.cloud_status)
+            out.append(PeriodicTask("cloud autoscaler", max(cfg.cloud.poll_secs, 1), scaler.tick))
+        return out
+
+    async def on_lost() -> None:
+        # The next leader has its own hub: send the agents to find it.
+        for ws in list(state.agent_sockets):
+            await ws.close(code=1012)
+
+    return Leader(cfg, services, on_lost)
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -47,62 +102,44 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = await create_pool(cfg.database.dsn, cfg.database.max_connections)
         app.state.pool = pool
-        app.state.cfg = cfg
-        # Start the singular control-plane brain under the advisory-lock guard.
-        # A process that loses the lock serves API-only (read replica / M1).
-        supervisor = SchedulerSupervisor(cfg)
-        app.state.scheduler = supervisor
-        await supervisor.start(pool, app.state.hub, app.state.cipher)
+        leader = app.state.leader = _leader(app, cfg, pool)
         try:
+            await leader.start()
             yield
         finally:
-            await supervisor.stop()
+            await leader.stop()
             await pool.close()
 
-    app = FastAPI(title="flamejob", version=_version(), lifespan=lifespan)
-    app.state.cfg = cfg
-    # The singular control-plane brain + the data-at-rest cipher live on app state.
-    app.state.hub = AgentHub()
-    app.state.cipher = Cipher(key_from_config(cfg))
+    app = FastAPI(
+        title="flamejob",
+        description="Distributed hashcat job queue — control-plane API",
+        version=version(),
+        lifespan=lifespan,
+        docs_url=None,  # /docs is the bundled RapiDoc page
+        redoc_url=None,
+    )
+    state = app.state
+    state.cfg = cfg
+    state.cipher = Cipher(key_from_config(cfg))
+    state.hub = AgentHub()
+    state.events = EventBus()
+    state.metrics = Metrics()
+    state.login_throttle = LoginThrottle()
+    state.site_https = SiteHttps(cfg)
+    devices: list[DeviceView] = []
+    state.devices = devices
+    cloud_status: dict[str, CloudPoolStatusView] = {}
+    state.cloud_status = cloud_status
+    agent_sockets: set[WebSocket] = set()
+    state.agent_sockets = agent_sockets
 
-    origins = cfg.web.allowed_origins or ["*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=origins,
-        allow_credentials=bool(cfg.web.allowed_origins),
-        allow_methods=["*"],
+        allow_origins=cfg.web.allowed_origins or ["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
-
     install_error_handlers(app)
-
-    @app.get("/healthz", tags=["meta"])
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
-
-    app.include_router(auth_router)
-    app.include_router(admin_router)
-    app.include_router(jobs_router)
-    app.include_router(job_writes_router)
-    app.include_router(preempt_router)
-    app.include_router(hashlists_router)
-    app.include_router(files_router)
-    app.include_router(telemetry_router)
-    app.include_router(agent_router)
-    app.include_router(dashboard_router(cfg))
+    for module in _ROUTERS:
+        app.include_router(module.router)
     return app
-
-
-app = create_app()
-
-
-def main() -> None:
-    import uvicorn
-
-    cfg = Config()
-    host, _, port = cfg.server.bind.partition(":")
-    uvicorn.run(app, host=host or "0.0.0.0", port=int(port or "8443"))  # noqa: S104
-
-
-if __name__ == "__main__":
-    main()

@@ -21,10 +21,8 @@ from typing import TypeVar
 from uuid import UUID, uuid4
 
 from flamejob_api.agent import AgentTask, Assign, Cancel, ComputeKeyspace, ServerMsg
-from flamejob_core import TaskState
-from flamejob_core.runner import StatusUpdate
+from flamejob_core import StatusSink, StatusUpdate, TaskState
 
-StatusSink = asyncio.Queue[StatusUpdate]
 _T = TypeVar("_T")
 
 
@@ -70,32 +68,57 @@ class _Inner:
     errored: set[UUID] = field(default_factory=set)
 
 
-def _failed(task_id: UUID) -> StatusUpdate:
-    return StatusUpdate(
-        task_id=task_id, progress=0.0, speed=0, recovered=0, eta=None, state=TaskState.FAILED
-    )
+class KeyspaceProbeFailed(Exception):
+    """The agent answered a keyspace probe with a reason instead of a size."""
 
 
 class AgentHub:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._g = _Inner()
+        # Set whenever a slot may have freed or work arrived; the scheduler waits on it.
+        self.wake = asyncio.Event()
 
     async def register(self, agent_id: UUID, name: str, queue: asyncio.Queue[ServerMsg]) -> None:
         async with self._lock:
-            self._g.errored.discard(agent_id)
+            # An agent that reconnects before its old socket is noticed dead: whatever
+            # the old connection was running is gone.
+            self._drop_conn(agent_id)
             self._g.conns[agent_id] = _Conn(name=name, queue=queue)
+        self.wake.set()
 
-    async def disconnect(self, agent_id: UUID) -> None:
+    async def disconnect(
+        self, agent_id: UUID, queue: asyncio.Queue[ServerMsg] | None = None
+    ) -> bool:
+        """Forget a connection and fail its chunks. ``queue`` identifies which one: a
+        late close of a superseded socket must not drop the agent's new connection."""
         async with self._lock:
-            self._g.conns.pop(agent_id, None)
-            self._g.errored.discard(agent_id)
-            orphaned = [t for t, a in self._g.assigned.items() if a == agent_id]
-            for task_id in orphaned:
-                self._g.assigned.pop(task_id, None)
-                sink = self._g.sinks.pop(task_id, None)
-                if sink is not None:
-                    _try_put(sink, _failed(task_id))
+            c = self._g.conns.get(agent_id)
+            if c is None or (queue is not None and c.queue is not queue):
+                return False
+            self._drop_conn(agent_id)
+        self.wake.set()
+        return True
+
+    def _drop_conn(self, agent_id: UUID) -> None:
+        conn = self._g.conns.pop(agent_id, None)
+        self._g.errored.discard(agent_id)
+        for task_id in [t for t, a in self._g.assigned.items() if a == agent_id]:
+            self._g.assigned.pop(task_id, None)
+            sink = self._g.sinks.pop(task_id, None)
+            if sink is not None:
+                name = conn.name if conn is not None else "(unknown)"
+                sink.put_nowait(
+                    StatusUpdate(
+                        task_id=task_id,
+                        progress=0.0,
+                        speed=0,
+                        recovered=0,
+                        state=TaskState.FAILED,
+                        error=f"agent {name} disconnected while running this chunk",
+                    )
+                )
+                sink.put_nowait(None)
 
     async def set_ready(self, agent_id: UUID, slots: int) -> None:
         async with self._lock:
@@ -105,6 +128,7 @@ class AgentHub:
                 c.slots = slots
                 c.max_slots = max(c.max_slots, slots)
             self._drain()
+        self.wake.set()
 
     async def mark_error(self, agent_id: UUID) -> None:
         async with self._lock:
@@ -186,16 +210,27 @@ class AgentHub:
 
     async def finish_task(self, task_id: UUID) -> None:
         async with self._lock:
-            self._g.sinks.pop(task_id, None)
+            sink = self._g.sinks.pop(task_id, None)
+            if sink is not None:
+                sink.put_nowait(None)
             agent_id = self._g.assigned.pop(task_id, None)
             if agent_id is not None:
                 c = self._g.conns.get(agent_id)
                 if c is not None:
                     c.slots += 1
             self._drain()
+        self.wake.set()
 
     async def cancel_task(self, task_id: UUID) -> None:
         async with self._lock:
+            # Not handed to an agent yet: drop it here, or it would start later.
+            for i, qt in enumerate(self._g.queue):
+                if qt.task.task.task_id == task_id:
+                    del self._g.queue[i]
+                    sink = self._g.sinks.pop(task_id, None)
+                    if sink is not None:
+                        sink.put_nowait(None)
+                    return
             agent_id = self._g.assigned.get(task_id)
             if agent_id is not None:
                 c = self._g.conns.get(agent_id)
@@ -218,11 +253,25 @@ class AgentHub:
             self._g.ks_waiters[req_id] = fut
             return fut
 
-    async def fulfill_keyspace(self, req_id: UUID, value: int) -> None:
+    async def fulfill_keyspace(
+        self, req_id: UUID, value: int, error: str | None = None
+    ) -> None:
         async with self._lock:
             fut = self._g.ks_waiters.pop(req_id, None)
-        if fut is not None and not fut.done():
+        if fut is None or fut.done():
+            return
+        if error is not None:
+            fut.set_exception(KeyspaceProbeFailed(error))
+        else:
             fut.set_result(value)
+
+    async def free_slots_by_agent(self) -> dict[UUID, int]:
+        async with self._lock:
+            return {aid: c.slots for aid, c in self._g.conns.items()}
+
+    async def running_task_agents(self) -> set[UUID]:
+        async with self._lock:
+            return set(self._g.assigned.values())
 
     async def connected_count(self) -> int:
         async with self._lock:

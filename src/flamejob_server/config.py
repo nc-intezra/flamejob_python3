@@ -27,6 +27,14 @@ def _hostname() -> str:
         return "local-host"
 
 
+def parse_bind(bind: str) -> tuple[str, int]:
+    """``host:port`` or ``[v6]:port`` as (host, port). Raises ValueError."""
+    host, sep, port = bind.strip().rpartition(":")
+    if not sep or not port.isdigit() or int(port) > 65535:
+        raise ValueError(f"invalid bind address {bind!r} (expected host:port)")
+    return host.strip("[]") or "0.0.0.0", int(port)  # noqa: S104
+
+
 class ServerCfg(BaseModel):
     bind: str = "0.0.0.0:8443"
     tls_cert: str | None = None
@@ -63,6 +71,12 @@ class SchedulerCfg(BaseModel):
     local_parallelism: int = 1
     max_concurrent_jobs: int = 8
     local_agent_name: str = Field(default_factory=_hostname)
+    # Reservoir fan-out (v2.7.0): a chunk is rate * target_secs, clamped.
+    target_secs: int = 900
+    chunk_min_len: int = 1024
+    chunk_max_len: int = 1_000_000_000
+    cold_rate: int = 1_000_000  # sizes an agent's first chunk, before a rate is seen
+    reslice_cooldown_secs: int = 60
 
 
 class TelemetryCfg(BaseModel):
@@ -82,6 +96,33 @@ class WebCfg(BaseModel):
     allowed_origins: list[str] = Field(default_factory=list)
 
 
+class CloudPoolCfg(BaseModel):
+    """One ``[[cloud.pools]]`` entry: an agent pool backed by a cloud account."""
+
+    name: str = ""
+    provider: str = ""  # runpod | nebius
+    agent_pool: str = ""
+    gpu: str = ""
+    image: str = ""
+    gpus_per_instance: int = 1
+    min: int = 0
+    max: int = 0
+    interruptible: bool = False
+    cooldown_secs: int = 60
+    min_lifetime_secs: int = 300
+    usd_per_hour: float = 0.0
+    api_key_env: str = ""
+    server_endpoint: str = ""
+    enroll_token_env: str = ""
+    options: dict[str, str] = Field(default_factory=dict)
+
+
+class CloudCfg(BaseModel):
+    enabled: bool = False
+    poll_secs: int = 15
+    pools: list[CloudPoolCfg] = Field(default_factory=list)
+
+
 class Config(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="FJ_",
@@ -93,6 +134,8 @@ class Config(BaseSettings):
     # API-key last_used stamp) so the Python server can run strictly read-only
     # alongside Rust. Set via FJ_READ_SHADOW=true.
     read_shadow: bool = False
+    # Run with the built-in (public) JWT secret. Throwaway development only.
+    allow_dev_secret: bool = False
 
     server: ServerCfg = Field(default_factory=ServerCfg)
     database: DatabaseCfg = Field(default_factory=DatabaseCfg)
@@ -102,6 +145,7 @@ class Config(BaseSettings):
     scheduler: SchedulerCfg = Field(default_factory=SchedulerCfg)
     telemetry: TelemetryCfg = Field(default_factory=TelemetryCfg)
     web: WebCfg = Field(default_factory=WebCfg)
+    cloud: CloudCfg = Field(default_factory=CloudCfg)
 
     @classmethod
     def settings_customise_sources(

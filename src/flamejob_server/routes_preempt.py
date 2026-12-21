@@ -11,27 +11,27 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 
-from flamejob_api.schemas import PreemptRequest, PriorityOverrideRequest
-from flamejob_core import Capability
+from flamejob_api.schemas import (
+    JobConfig,
+    JobUpdated,
+    PreemptRequest,
+    PriorityOverrideRequest,
+    ScaleRequest,
+    ScaleResponse,
+)
+from flamejob_core import Capability, JobState, roles_have
 
 from .audit import audit
 from .auth import AuthUser
-from .deps import get_pool, require
-from .errors import BadRequest, NotFound
-from .preempt import MIN_RUN_SECS, SHIELD_FRAC, is_preemptible
+from .config import Config
+from .deps import get_config, get_pool, require
+from .errors import BadRequest, Forbidden, NotFound
+from .preempt import MIN_RUN_SECS, SHIELD_FRAC, is_preemptible, overall_progress
 
 router = APIRouter(tags=["jobs"])
 _manage_scheduling = require(Capability.MANAGE_SCHEDULING)
-
-_OVERALL_PROGRESS = (
-    "SELECT COALESCE(SUM(CASE WHEN state='done' THEN GREATEST(keyspace_len,1)::float8 "
-    "ELSE progress*GREATEST(keyspace_len,1)::float8 END) "
-    "/ NULLIF(SUM(GREATEST(keyspace_len,1)),0), 0)::float8 "
-    "FROM tasks WHERE job_id = $1"
-)
-
 
 @router.post("/jobs/{job_id}/priority", status_code=status.HTTP_202_ACCEPTED)
 async def set_priority_override(
@@ -62,6 +62,7 @@ async def set_priority_override(
 async def preempt_job(
     job_id: UUID,
     req: PreemptRequest,
+    request: Request,
     user: AuthUser = Depends(_manage_scheduling),
     pool: asyncpg.Pool = Depends(get_pool),
 ) -> None:
@@ -92,8 +93,8 @@ async def preempt_job(
                     if started is not None
                     else 0
                 )
-                prog = await conn.fetchval(_OVERALL_PROGRESS, job_id)
-                if not is_preemptible(run_secs, float(prog), MIN_RUN_SECS, SHIELD_FRAC):
+                prog = await overall_progress(conn, job_id)
+                if not is_preemptible(run_secs, prog, MIN_RUN_SECS, SHIELD_FRAC):
                     raise BadRequest(
                         "job just started or is near completion — pass force to override"
                     )
@@ -123,6 +124,9 @@ async def preempt_job(
         else:
             raise BadRequest(f"mode must be requeue|cancel, got '{req.mode}'")
 
+    state = JobState.CANCELLED if req.mode == "cancel" else JobState.PAUSED
+    request.app.state.events.publish(JobUpdated(job_id=job_id, state=state))
+    request.app.state.hub.wake.set()
     await audit(
         pool,
         user.id,
@@ -135,3 +139,81 @@ async def preempt_job(
             "reason": reason,
         },
     )
+
+
+@router.post("/jobs/{job_id}/scale", status_code=status.HTTP_202_ACCEPTED)
+async def scale_job(
+    job_id: UUID,
+    req: ScaleRequest,
+    request: Request,
+    user: AuthUser = Depends(_manage_scheduling),
+    pool: asyncpg.Pool = Depends(get_pool),
+    cfg: Config = Depends(get_config),
+) -> ScaleResponse:
+    """Widen a running job onto free local agents and/or enrol it for cloud burst."""
+    reason = req.reason or ""
+    async with pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            "SELECT j.state::text AS state, j.config, h.sensitive FROM jobs j "
+            "JOIN hashlists h ON h.id = j.hashlist_id WHERE j.id = $1 FOR UPDATE OF j",
+            job_id,
+        )
+        if row is None:
+            raise NotFound("job not found")
+        if row["state"] != "running":
+            raise BadRequest(f"job is {row['state']}, only a running job can be scaled")
+        burst = req.burst
+        pool_name: str | None = None
+        if burst is not None:
+            if not roles_have(user.roles, Capability.MANAGE_CLOUD):
+                raise Forbidden("missing capability MANAGE_CLOUD")
+            if row["sensitive"]:
+                raise Forbidden(
+                    "hashlist is marked sensitive and cannot be bursted to a "
+                    "cloud/marketplace pool"
+                )
+            if burst.max_instances < 0 or not 0 <= burst.max_spend < float("inf"):
+                raise BadRequest("burst max_instances and max_spend must be non-negative")
+            pool_name = await conn.fetchval(
+                "SELECT name FROM agent_pools WHERE id = $1", burst.pool_id
+            )
+            if pool_name is None:
+                raise BadRequest("unknown burst target pool")
+            if all(p.agent_pool != pool_name for p in cfg.cloud.pools):
+                raise BadRequest(
+                    f"pool '{pool_name}' is not a configured cloud pool — nothing to burst onto"
+                )
+            config = JobConfig.model_validate_json(row["config"])
+            config.burst = burst
+            await conn.execute(
+                "UPDATE jobs SET config = $2::jsonb WHERE id = $1",
+                job_id,
+                config.model_dump_json(),
+            )
+    if burst is not None:
+        await audit(
+            pool,
+            user.id,
+            "job.scale",
+            "job",
+            str(job_id),
+            detail={
+                "kind": "burst",
+                "pool_id": str(burst.pool_id),
+                "pool_name": pool_name,
+                "max_instances": burst.max_instances,
+                "max_spend": burst.max_spend,
+                "reason": reason,
+            },
+        )
+    if req.add_local:
+        await audit(
+            pool,
+            user.id,
+            "job.scale",
+            "job",
+            str(job_id),
+            detail={"kind": "add_local", "reason": reason},
+        )
+    request.app.state.hub.wake.set()
+    return ScaleResponse(job_id=job_id, widened_local=bool(req.add_local), burst=burst)

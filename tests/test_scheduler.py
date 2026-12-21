@@ -1,143 +1,216 @@
-"""Phase 2b-2 scheduler integration: a queued job runs to completion.
+"""The scheduler, driven through a real server by scripted agents.
 
-Drives the Scheduler against a live Postgres with an in-process fake agent wired
-through the hub (the WebSocket transport is covered by the Phase-2a test). The
-fake agent answers the keyspace probe and completes each dispatched chunk, so
-the job is chunked, filled across slots, and finalized.
+The first two tests reproduce defects of the Rust v2.7.3 release (verified against its
+binary): a job reported ``exhausted`` after its first chunk, and helping a straggler
+failing the job.
 """
 
 from __future__ import annotations
 
 import asyncio
-import os
-import tempfile
 import uuid
+from pathlib import Path
 
-import asyncpg
 import pytest
 
-from flamejob_api.agent import Assign, Cancel, ComputeKeyspace
-from flamejob_core import TaskState
-from flamejob_core.runner import StatusUpdate
-from flamejob_db import apply
-from flamejob_server.config import Config, DatabaseCfg, HashcatCfg, SchedulerCfg
-from flamejob_server.crypto import Cipher, key_from_config
-from flamejob_server.hub import AgentHub
-from flamejob_server.scheduler import Scheduler
-from helpers import MIGRATIONS_DIR, swap_db
+from flamejob_server.config import CloudCfg, CloudPoolCfg
+from live import HASH, Live, MockAgent, searched
 
 pytestmark = pytest.mark.postgres
 
-OWNER = uuid.UUID("eeeeeeee-0000-0000-0000-000000000001")
-HL = uuid.UUID("eeeeeeee-0000-0000-0000-000000000002")
-JOB = uuid.UUID("eeeeeeee-0000-0000-0000-000000000003")
+
+async def test_whole_keyspace_is_searched_before_exhausted(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace=10_000, rate=20_000) as a:
+        job = await s.job()
+        assert (await s.wait(job))["state"] == "exhausted"
+        assert searched([a], 10_000) == (1.0, 1.0)
+        assert len(a.runs) > 1
 
 
-async def _fake_agent(
-    hub: AgentHub, queue: asyncio.Queue, keyspace: int, stop: asyncio.Event
+async def test_straggler_is_helped_not_failed(pg_dsn: str, tmp_path: Path) -> None:
+    k = 20_000
+    async with (
+        Live(pg_dsn, tmp_path, target_secs=10) as s,
+        MockAgent(s, "slow", k, 400) as slow,
+        MockAgent(s, "fast", k, 20_000) as fast,
+    ):
+        job = await s.job()
+        await s.wait(job, "running")
+        # Skip the "don't help a chunk that just started" delay.
+        await s.pg.execute("UPDATE tasks SET started_at = now() - interval '5 minutes'")
+        view = await s.wait(job)
+        assert view["state"] == "exhausted", await s.tasks(job)
+        covered, work = searched([slow, fast], k)
+        assert covered == 1.0 and work < 1.3
+        assert any(t["speculative"] for t in await s.tasks(job))
+        audit = "SELECT count(*) FROM audit_events WHERE action = 'schedule.reslice'"
+        assert await s.pg.fetchval(audit) >= 1
+
+
+async def test_preempted_chunk_resumes_where_it_stopped(pg_dsn: str, tmp_path: Path) -> None:
+    async with (
+        Live(pg_dsn, tmp_path, target_secs=10) as s,
+        MockAgent(s, keyspace=10_000, rate=10_000) as a,
+    ):
+        job = await s.job()
+        while not a.runs or a.runs[0][1] < 3000:
+            await asyncio.sleep(0.01)
+        body = {"mode": "requeue", "force": True}
+        await s.ok("POST", f"/jobs/{job}/preempt", json=body)
+        assert (await s.wait(job, "exhausted"))["state"] == "exhausted"
+        covered, work = searched([a], 10_000)
+        assert covered == 1.0
+        assert work < 1.3, f"the stopped chunk was searched again from its start: {a.runs}"
+
+
+async def test_failed_chunk_records_why_and_is_diagnosed(pg_dsn: str, tmp_path: Path) -> None:
+    async with (
+        Live(pg_dsn, tmp_path) as s,
+        MockAgent(s, "gpu-7", fail=lambda t: "No hashes loaded. (1.2.3)\nToken length exception"),
+    ):
+        job = await s.job()
+        assert (await s.wait(job))["state"] == "error"
+        (task,) = await s.tasks(job)
+        assert (task["failures"], task["last_error_agent"]) == (3, "gpu-7")
+        d = await s.ok("GET", f"/jobs/{job}/diagnosis")
+        assert d["error"].startswith("chunk failed after retries (3 attempts); last error:")
+        assert "Token length" in d["chunks"][0]["error"]
+        assert d["diagnoses"] and d["diagnoses"][0]["fixes"]
+        # Clearing the queue keeps the reason.
+        await s.ok("POST", "/jobs/clear")
+        d = await s.ok("GET", f"/jobs/{job}/diagnosis")
+        assert d["archived"] and "Token length" in d["error"]
+
+
+async def test_one_bad_chunk_is_retried(pg_dsn: str, tmp_path: Path) -> None:
+    failed: list[str] = []
+
+    def once(task: dict[str, object]) -> str | None:
+        if failed:
+            return None
+        failed.append(str(task["task_id"]))
+        return "transient"
+
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace=3000, fail=once) as a:
+        job = await s.job()
+        assert (await s.wait(job))["state"] == "exhausted"
+        assert searched([a], 3000)[0] == 1.0
+
+
+async def test_agent_loss_hands_its_chunk_to_another(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s:
+        dying = MockAgent(s, "dying", 4000, rate=100)
+        await dying.__aenter__()
+        job = await s.job()
+        while not dying.runs:
+            await asyncio.sleep(0.01)
+        await dying.close()
+        async with MockAgent(s, "healthy", 4000) as healthy:
+            assert (await s.wait(job))["state"] == "exhausted"
+            assert searched([healthy], 4000)[0] == 1.0
+        errors = {t["last_error"] for t in await s.tasks(job)}
+        assert "agent dying disconnected while running this chunk" in errors
+
+
+async def test_unsizeable_job_fails_with_the_reason(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace="Integer overflow detected"):
+        job = await s.job()
+        await s.wait(job, "error")
+        d = await s.ok("GET", f"/jobs/{job}/diagnosis")
+        assert "Integer overflow" in d["error"]
+
+
+async def test_job_waits_for_an_agent(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s:
+        job = await s.job()
+        await asyncio.sleep(0.3)
+        assert (await s.ok("GET", f"/jobs/{job}"))["state"] == "queued"
+        async with MockAgent(s):
+            await s.wait(job, "exhausted")
+
+
+async def test_restart_mid_job_does_not_call_it_searched(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace=20_000, rate=10_000) as a:
+        job = await s.job()
+        while len(a.runs) < 3:
+            await asyncio.sleep(0.01)
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, "after", 20_000) as b:
+        # Chunks finished before the restart are 'done'; the rest was never drawn.
+        await s.pg.execute("DELETE FROM tasks WHERE state <> 'done'")
+        assert (await s.wait(job))["state"] == "exhausted"
+        assert searched([b], 20_000)[0] == 1.0
+
+
+async def test_all_cracked_completes_and_stops_the_rest(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace=50_000, rate=5000) as a:
+        hashlist = await s.hashlist(HASH.upper())
+        job = await s.job(hashlist=hashlist)
+        while not a.tasks:
+            await asyncio.sleep(0.01)
+        # hashcat prints the digest in lower case.
+        item = {"hash": HASH, "plain": "password"}
+        await a.send(type="cracked", task_id=a.tasks[0]["task_id"], items=[item])
+        view = await s.wait(job)
+        assert (view["state"], view["cracked"]) == ("completed", 1)
+        cracked = await s.ok("GET", f"/hashlists/{hashlist}/cracked")
+        assert cracked[0]["plain"] == "password"
+        stored = await s.pg.fetchval("SELECT plain FROM hashes WHERE plain IS NOT NULL")
+        assert b"password" not in stored
+
+
+async def test_two_agents_share_one_job(pg_dsn: str, tmp_path: Path) -> None:
+    async with (
+        Live(pg_dsn, tmp_path) as s,
+        MockAgent(s, "a", 20_000, 10_000) as a,
+        MockAgent(s, "b", 20_000, 10_000) as b,
+    ):
+        job = await s.job()
+        await s.wait(job, "running")
+        for _ in range(100):
+            names = (await s.ok("GET", f"/jobs/{job}"))["running_agents"]
+            if len(names) == 2:
+                break
+            await asyncio.sleep(0.01)
+        assert sorted(names) == ["a", "b"]
+        await s.wait(job, "exhausted")
+        assert a.runs and b.runs
+        assert searched([a, b], 20_000)[0] == 1.0
+
+
+async def test_single_fanout_keeps_one_chunk_in_flight(pg_dsn: str, tmp_path: Path) -> None:
+    async with (
+        Live(pg_dsn, tmp_path) as s,
+        MockAgent(s, "a", 10_000, 10_000) as a,
+        MockAgent(s, "b", 10_000, 10_000) as b,
+    ):
+        job = await s.job(fanout="single")
+        most = 0
+        while (await s.ok("GET", f"/jobs/{job}"))["state"] in ("queued", "assigned", "running"):
+            most = max(most, sum(t["state"] == "running" for t in await s.tasks(job)))
+        assert most == 1
+        assert searched([a, b], 10_000)[0] == 1.0
+
+
+async def test_sensitive_hashlist_never_reaches_rented_hardware(
+    pg_dsn: str, tmp_path: Path
 ) -> None:
-    """Answer keyspace probes and complete each assigned chunk."""
-    while not stop.is_set():
-        try:
-            msg = await asyncio.wait_for(queue.get(), timeout=0.1)
-        except asyncio.TimeoutError:
-            continue
-        if isinstance(msg, ComputeKeyspace):
-            await hub.fulfill_keyspace(msg.req_id, keyspace)
-        elif isinstance(msg, Assign):
-            tid = msg.task.task_id
-            sink = await hub.sink_for(tid)
-            if sink is not None:
-                await sink.put(
-                    StatusUpdate(
-                        task_id=tid, progress=0.5, speed=100, recovered=0,
-                        eta=None, state=TaskState.RUNNING,
-                    )
-                )
-                await sink.put(
-                    StatusUpdate(
-                        task_id=tid, progress=1.0, speed=0, recovered=0,
-                        eta=None, state=TaskState.DONE,
-                    )
-                )
-            await hub.finish_task(tid)
-        elif isinstance(msg, Cancel):
-            pass
-
-
-async def test_queued_job_runs_to_completion() -> None:
-    dsn = os.environ.get("FLAMEJOB_TEST_DSN")
-    if not dsn:
-        pytest.skip("FLAMEJOB_TEST_DSN not set")
-    testdb = f"flamejob_sched_{uuid.uuid4().hex[:12]}"
-    admin = await asyncpg.connect(dsn=swap_db(dsn, "postgres"))
-    await admin.execute(f'CREATE DATABASE "{testdb}"')
-    await admin.close()
-    pool = await asyncpg.create_pool(dsn=swap_db(dsn, testdb))
-    assert pool is not None
-    stop = asyncio.Event()
-    agent_task: asyncio.Task[None] | None = None
-    try:
-        await apply(pool, MIGRATIONS_DIR)
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "INSERT INTO users (id, username, source) VALUES ($1,'o','local')", OWNER
-            )
-            await conn.execute(
-                "INSERT INTO hashlists (id, name, hash_type, total, cracked) "
-                "VALUES ($1,'hl',1000,2,0)",
-                HL,
-            )
-            await conn.execute(
-                "INSERT INTO hashes (hashlist_id, hash, salt, plain) "
-                "VALUES ($1,'h1',NULL,NULL),($1,'h2',NULL,NULL)",
-                HL,
-            )
-            await conn.execute(
-                "INSERT INTO jobs "
-                "(id, name, owner_user_id, hashlist_id, attack_mode, config, priority, state) "
-                "VALUES ($1,'j',$2,$3,3,'{\"mask\":\"?d?d\"}'::jsonb,100,'queued')",
-                JOB, OWNER, HL,
-            )
-
-        with tempfile.TemporaryDirectory() as data_dir:
-            cfg = Config(
-                database=DatabaseCfg(dsn=swap_db(dsn, testdb)),
-                hashcat=HashcatCfg(data_dir=data_dir),
-                # chunk_size 40 over a 100 keyspace → 3 chunks, exercising fill_fleet.
-                scheduler=SchedulerCfg(chunk_size=40, max_chunks=500, runner="remote"),
-            )
-            hub = AgentHub()
-            agent_id = uuid.uuid4()
-            agent_q: asyncio.Queue = asyncio.Queue()
-            await hub.register(agent_id, "gpu-x", agent_q)
-            await hub.set_ready(agent_id, 2)  # 2 slots
-            sched = Scheduler(pool, cfg, hub, Cipher(key_from_config(cfg)))
-
-            agent_task = asyncio.create_task(_fake_agent(hub, agent_q, 100, stop))
-
-            state = "queued"
-            for _ in range(60):
-                await sched.tick()
-                async with pool.acquire() as conn:
-                    state = await conn.fetchval("SELECT state::text FROM jobs WHERE id = $1", JOB)
-                if state in ("completed", "exhausted", "error", "cancelled"):
-                    break
-                await asyncio.sleep(0.05)
-
-            assert state == "exhausted", f"job ended {state}"
-            async with pool.acquire() as conn:
-                n_tasks = await conn.fetchval("SELECT count(*) FROM tasks WHERE job_id = $1", JOB)
-                n_done = await conn.fetchval(
-                    "SELECT count(*) FROM tasks WHERE job_id = $1 AND state = 'done'", JOB
-                )
-            assert n_tasks == 3  # plan_chunks(100, 40, 500) → 3 chunks
-            assert n_done == 3
-    finally:
-        stop.set()
-        if agent_task is not None:
-            await agent_task
-        await pool.close()
-        admin = await asyncpg.connect(dsn=swap_db(dsn, "postgres"))
-        await admin.execute(f'DROP DATABASE IF EXISTS "{testdb}"')
-        await admin.close()
+    cloud = CloudCfg(pools=[CloudPoolCfg(name="c", provider="runpod", agent_pool="rented")])
+    async with (
+        Live(pg_dsn, tmp_path, cloud=cloud) as s,
+        MockAgent(s, "rented-1") as rented,
+        MockAgent(s, "rented-2", instance_token="tok-2") as correlated,
+    ):
+        pool = await s.ok("POST", "/admin/pools", json={"name": "rented"})
+        await s.ok("POST", f"/admin/pools/{pool['id']}/members", json={"agent_id": rented.id})
+        await s.pg.execute(
+            "INSERT INTO cloud_instances (instance_id, provider, pool_id, launch_token, state, "
+            "agent_id) VALUES ('i-2', 'runpod', 'c', 'tok-2', 'running', $1)",
+            uuid.UUID(correlated.id),
+        )
+        job = await s.job(hashlist=await s.hashlist(sensitive=True))
+        await s.wait(job, "running")
+        await asyncio.sleep(0.5)
+        assert not rented.runs and not correlated.runs
+        async with MockAgent(s, "ours") as ours:
+            await s.wait(job, "exhausted")
+            assert ours.runs and not rented.runs and not correlated.runs

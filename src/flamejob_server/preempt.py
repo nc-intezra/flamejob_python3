@@ -10,6 +10,9 @@ unit-tested in isolation.
 from __future__ import annotations
 
 import math
+from uuid import UUID
+
+import asyncpg
 
 # A running job is not preemptible if it only just started (not worth a
 # checkpoint + re-dispatch) or is near completion (finishing frees the GPU sooner
@@ -37,3 +40,16 @@ def is_preemptible(
 ) -> bool:
     """Whether a running job may be preempted under the guards."""
     return run_secs >= min_run_secs and overall_progress < shield_frac
+
+
+_OVERALL_PROGRESS = (
+    "SELECT COALESCE(SUM(CASE WHEN state='done' THEN GREATEST(keyspace_len,1)::float8 "
+    "ELSE progress*GREATEST(keyspace_len,1)::float8 END) "
+    "/ NULLIF(SUM(GREATEST(keyspace_len,1)),0), 0)::float8 "
+    "FROM tasks WHERE job_id = $1"
+)
+
+
+async def overall_progress(conn: asyncpg.Connection, job_id: UUID) -> float:
+    """Keyspace-weighted progress over the job's chunks."""
+    return float(await conn.fetchval(_OVERALL_PROGRESS, job_id))

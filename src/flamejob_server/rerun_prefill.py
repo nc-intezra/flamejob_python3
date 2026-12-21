@@ -1,25 +1,8 @@
-"""flamejob v2.7.0 Phase 1 — pure helpers for re-run / extend (clone-with-overrides).
+"""Pure helpers for re-running, extending and tracing jobs.
 
-Pure port of ``crates/flamejob-server/src/rerun_prefill.rs``. Everything here is
-**pure** (no clock, no DB, no FastAPI, no GPU), mirroring the posture of
-:mod:`flamejob_server.fairness` / :mod:`flamejob_server.preempt`: the (deferred)
-re-run handler composes these, and the server re-runs the ``hcargs`` validator on
-the result exactly as a normal submit. Keeping the transform / keyspace / cap /
-arity logic here makes it unit-testable without a server or Postgres.
-
-Key design facts carried from the research (build plan §Phase 1):
-
-- hashcat's keyspace index resets per mask ⇒ there is NO valid parent ``--skip``
-  offset for a re-run, and ``--skip`` / ``--limit`` are Managed/DENY in ``hcargs``.
-  So anti-redundancy is a mask/increment transform, never an offset.
-- The ``-O`` candidate-length cap is a WARNING surface, never a block.
-- A mode change alters positional arity → the handler re-runs ``order_positionals``;
-  the arity precondition check lives here.
-
-**Mirror status:** these helpers are complete and tested, but the ``POST
-/jobs/{id}/rerun`` / ``GET /jobs/{id}/lineage`` handlers that call them are
-deferred until the port gains the shared submit core and the ``hcargs`` validator
-(its ``job_args`` today is only the FJ-004 allowlist). See the PR gap report.
+Port of ``rerun_prefill.rs`` (v2.7.3): merge overrides onto a parent's config, the
+mask charset model and preview keyspace, the anti-redundancy length extension, the
+``-O`` length warning, the per-attack input check, and lineage ordering.
 """
 
 from __future__ import annotations
@@ -51,6 +34,7 @@ class RerunOverrides:
     mask: str | None = None
     arg_mode: ArgMode | None = None
     custom_raw: str | None = None
+    wordlist_file_id: UUID | None = None
     wordlist_file_id2: UUID | None = None
     # When not ``None``, replaces the parent's ``extra_args`` wholesale.
     extra_args: list[str] | None = None
@@ -62,15 +46,15 @@ def merge_config(
     """Build the clone's ``(JobConfig, attack_mode)`` by seeding from the parent then
     applying overrides. Pure; performs no validation (the handler re-runs ``hcargs``).
 
-    Resource UUIDs (``wordlist_file_id``, ``rule_file_ids``) are reused from the
-    parent unchanged — a re-run never re-uploads (the body can only *add* a second
-    wordlist via ``wordlist_file_id2``).
+    Files are reused by id; a re-run never re-uploads. A burst policy is not inherited.
     """
     attack_mode = ov.attack_mode if ov.attack_mode is not None else parent_attack_mode
     wl2 = ov.wordlist_file_id2 if ov.wordlist_file_id2 is not None else parent.wordlist_file_id2
     extra = list(ov.extra_args) if ov.extra_args is not None else list(parent.extra_args)
     cfg = JobConfig(
-        wordlist_file_id=parent.wordlist_file_id,
+        wordlist_file_id=(
+            ov.wordlist_file_id if ov.wordlist_file_id is not None else parent.wordlist_file_id
+        ),
         wordlist_file_id2=wl2,
         rule_file_ids=list(parent.rule_file_ids),
         mask=ov.mask if ov.mask is not None else parent.mask,
@@ -78,6 +62,7 @@ def merge_config(
         custom_raw=ov.custom_raw if ov.custom_raw is not None else parent.custom_raw,
         arg_mode=ov.arg_mode if ov.arg_mode is not None else parent.arg_mode,
         fanout=parent.fanout,
+        burst=None,
     )
     return cfg, attack_mode
 
@@ -185,6 +170,10 @@ def mask_keyspace(mask: str, custom_cards: tuple[int, int, int, int]) -> int | N
 # ===========================================================================
 
 
+# hashcat's longest candidate. Bounds the mask a request can make the server build.
+MAX_EXTEND_LEN = 256
+
+
 class ExtendStyle(str, Enum):
     """Which anti-redundancy form the operator asked for."""
 
@@ -274,6 +263,8 @@ def plan_length_extension(
         raise ValueError(
             f"new length {new_len} must be greater than the parent's {parent_len} to extend"
         )
+    if new_len > MAX_EXTEND_LEN:
+        raise ValueError(f"new length {new_len} is longer than hashcat's {MAX_EXTEND_LEN} limit")
     unit = toks[0]
     if not all(t == unit for t in toks):
         raise ValueError("parent mask is not uniform; supply an explicit mask override to extend")
@@ -372,26 +363,8 @@ def optimized_cap_warning(
 
 
 # ===========================================================================
-# 5. Mode-escalation arity precondition
+# 5. Per-attack input check (submit and re-run)
 # ===========================================================================
-
-
-class SecondResource(str, Enum):
-    NONE = "none"
-    WORDLIST = "wordlist"
-    MASK = "mask"
-
-
-def second_resource_for(attack_mode: int) -> SecondResource:
-    """The second-positional requirement for an attack mode. Mirrors the arity baked
-    into ``flamejob_core::order_positionals``."""
-    if attack_mode == 1:
-        return SecondResource.WORDLIST  # combinator: dict2
-    if attack_mode == 6:
-        return SecondResource.MASK  # hybrid dict+mask
-    if attack_mode == 7:
-        return SecondResource.WORDLIST  # hybrid mask+dict (dict is the 2nd slot)
-    return SecondResource.NONE  # 0 wordlist, 3 mask
 
 
 @dataclass(frozen=True)
@@ -401,27 +374,41 @@ class AvailableResources:
     has_mask: bool
 
 
-def check_mode_escalation(new_attack_mode: int, avail: AvailableResources) -> str | None:
-    """Check a mode escalation has the resources its new arity requires. Returns an
-    error message naming exactly what is missing (the handler maps it to 400), or
-    ``None`` when the escalation is satisfiable."""
-    if new_attack_mode in (0, 1, 6, 7) and not avail.has_wordlist1:
+# attack mode -> (needs wordlist, needs second wordlist, needs mask)
+ATTACK_INPUTS: dict[int, tuple[bool, bool, bool]] = {
+    0: (True, False, False),
+    1: (True, True, False),
+    3: (False, False, True),
+    6: (True, False, True),
+    7: (True, False, True),
+}
+
+
+def check_attack_inputs(
+    attack_mode: int, avail: AvailableResources, has_rules: bool
+) -> str | None:
+    """The reason a job's inputs don't fit its attack mode, or ``None`` when they do."""
+    needs = ATTACK_INPUTS.get(attack_mode)
+    if needs is None:
+        return f"unsupported attack mode -a {attack_mode} (use 0, 1, 3, 6 or 7)"
+    w1, w2, mask = needs
+    if w1 and not avail.has_wordlist1:
+        return f"-a {attack_mode} needs a wordlist (wordlist_file_id)"
+    if w2 and not avail.has_wordlist2:
+        return f"-a {attack_mode} needs a second wordlist (wordlist_file_id2)"
+    if mask and not avail.has_mask:
+        return f"-a {attack_mode} needs a mask"
+    if has_rules and attack_mode != 0:
         return (
-            f"-a {new_attack_mode} requires a wordlist (wordlist_file_id); the parent had "
-            "none — supply one or choose a mask attack"
-        )
-    second = second_resource_for(new_attack_mode)
-    if second == SecondResource.WORDLIST and not avail.has_wordlist2:
-        return (
-            f"-a {new_attack_mode} needs a second wordlist — supply wordlist_file_id2 in "
-            "the re-run body"
-        )
-    if second == SecondResource.MASK and not avail.has_mask:
-        return (
-            f"-a {new_attack_mode} is a hybrid attack and needs a mask — supply mask in "
-            "the re-run body"
+            "rule files can only be used with a wordlist attack (-a 0), "
+            f"not -a {attack_mode}"
         )
     return None
+
+
+def exclude_agents(candidates: list[UUID], excluded: list[UUID]) -> list[UUID]:
+    barred = set(excluded)
+    return [a for a in candidates if a not in barred]
 
 
 # ===========================================================================

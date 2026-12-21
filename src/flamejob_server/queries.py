@@ -28,6 +28,7 @@ from flamejob_core import JobState, Role, TaskState
 
 from .config import Config
 from .crypto import Cipher
+from .hub import AgentHub
 
 # Verbatim port of routes.rs JOB_SELECT, with explicit column aliases so rows
 # can be read by name (the Rust tuple form relies on position). No user input.
@@ -41,7 +42,7 @@ SELECT j.id, j.name AS name, j.hashlist_id, j.state::text AS state, j.priority,
        COALESCE((SELECT SUM(speed) FROM tasks t
             WHERE t.job_id=j.id AND t.state='running'),0)::int8 AS speed,
        h.cracked, h.total, j.pinned_agent_id, ap.name AS pinned_agent,
-       j.priority_override, j.preempt_state
+       j.priority_override, j.preempt_state, j.parent_job_id
   FROM jobs j JOIN hashlists h ON h.id=j.hashlist_id
   LEFT JOIN agents ap ON ap.id=j.pinned_agent_id
 """
@@ -64,35 +65,32 @@ def _job_view(r: asyncpg.Record) -> JobView:
         total=r["total"],
         pinned_agent_id=r["pinned_agent_id"],
         pinned_agent=r["pinned_agent"],
-        running_agents=[],  # filled below (local-mode) / by the hub in Phase 2
+        running_agents=[],  # filled by the callers below
+        parent_job_id=r["parent_job_id"],
     )
 
 
-async def _running_agents_by_job(conn: asyncpg.Connection, cfg: Config) -> dict[UUID, list[str]]:
-    """Per-job running-agent names.
-
-    In remote mode the live names come from the AgentHub (Phase 2); in M1 we can
-    still replicate the Rust local-mode fallback: running chunks are attributed
-    to the configured local host name. Remote-mode deployments therefore route
-    GET /jobs to Rust until Phase 2, or the diff harness normalises this field.
-    """
+async def _running_agents_by_job(
+    conn: asyncpg.Connection, cfg: Config, hub: AgentHub
+) -> dict[UUID, list[str]]:
+    """Which agents are working on each job: live assignments from the hub, or this
+    machine's name in single-box mode."""
+    assigned = await hub.assignments()
+    local = None if cfg.scheduler.runner == "remote" else cfg.scheduler.local_agent_name
     out: dict[UUID, list[str]] = {}
-    if cfg.scheduler.runner == "remote":
-        return out
-    name = cfg.scheduler.local_agent_name
-    rows = await conn.fetch("SELECT job_id FROM tasks WHERE state = 'running'")
-    for row in rows:
-        out.setdefault(row["job_id"], [])
-        if name not in out[row["job_id"]]:
-            out[row["job_id"]].append(name)
+    for r in await conn.fetch("SELECT job_id, id FROM tasks WHERE state = 'running'"):
+        name = assigned.get(r["id"], local)
+        names = out.setdefault(r["job_id"], [])
+        if name is not None and name not in names:
+            names.append(name)
     return out
 
 
-async def list_jobs(conn: asyncpg.Connection, cfg: Config) -> list[JobView]:
+async def list_jobs(conn: asyncpg.Connection, cfg: Config, hub: AgentHub) -> list[JobView]:
     rows = await conn.fetch(
         JOB_SELECT + " ORDER BY COALESCE(j.priority_override, j.priority), j.created_at"
     )
-    running = await _running_agents_by_job(conn, cfg)
+    running = await _running_agents_by_job(conn, cfg, hub)
     views = [_job_view(r) for r in rows]
     for v in views:
         if v.id in running:
@@ -100,12 +98,14 @@ async def list_jobs(conn: asyncpg.Connection, cfg: Config) -> list[JobView]:
     return views
 
 
-async def get_job(conn: asyncpg.Connection, cfg: Config, job_id: UUID) -> JobView | None:
+async def get_job(
+    conn: asyncpg.Connection, cfg: Config, hub: AgentHub, job_id: UUID
+) -> JobView | None:
     row = await conn.fetchrow(JOB_SELECT + " WHERE j.id = $1", job_id)
     if row is None:
         return None
     view = _job_view(row)
-    running = await _running_agents_by_job(conn, cfg)
+    running = await _running_agents_by_job(conn, cfg, hub)
     if view.id in running:
         view.running_agents = running[view.id]
     return view
@@ -133,26 +133,20 @@ async def list_job_tasks(conn: asyncpg.Connection, job_id: UUID) -> list[TaskVie
 
 
 async def list_job_history(conn: asyncpg.Connection) -> list[JobHistoryView]:
+    """Finished jobs, newest first: those still in the queue plus the archived ones."""
     rows = await conn.fetch(
-        "SELECT jh.id, jh.name, jh.hashlist_id, jh.state::text AS state, "
-        "       h.cracked, h.total, jh.created_at, jh.finished_at "
-        "FROM job_history jh JOIN hashlists h ON h.id = jh.hashlist_id "
-        "ORDER BY jh.archived_at DESC"
+        "SELECT j.id, j.name, j.hashlist_id, j.state::text AS state, h.cracked, h.total, "
+        "j.created_at, j.finished_at, false AS archived "
+        "FROM jobs j JOIN hashlists h ON h.id = j.hashlist_id "
+        "WHERE j.state IN ('completed','exhausted','cancelled','error') "
+        "UNION ALL "
+        "SELECT a.id, a.name, a.hashlist_id, a.state::text, h.cracked, h.total, "
+        "a.created_at, a.finished_at, true "
+        "FROM job_history a JOIN hashlists h ON h.id = a.hashlist_id "
+        "WHERE a.id NOT IN (SELECT id FROM jobs) "
+        "ORDER BY finished_at DESC NULLS LAST, created_at DESC"
     )
-    return [
-        JobHistoryView(
-            id=r["id"],
-            name=r["name"],
-            hashlist_id=r["hashlist_id"],
-            state=JobState(r["state"]),
-            cracked=r["cracked"],
-            total=r["total"],
-            created_at=r["created_at"],
-            finished_at=r["finished_at"],
-            archived=True,
-        )
-        for r in rows
-    ]
+    return [JobHistoryView(**dict(r)) for r in rows]
 
 
 async def list_api_keys(conn: asyncpg.Connection, user_id: UUID) -> list[ApiKeyView]:
@@ -208,7 +202,7 @@ async def stamp_api_key_used(conn: asyncpg.Connection, key_hash: str) -> None:
 
 async def list_hashlists(conn: asyncpg.Connection) -> list[HashlistView]:
     rows = await conn.fetch(
-        "SELECT id, name, hash_type, total, cracked, created_at "
+        "SELECT id, name, hash_type, total, cracked, sensitive "
         "FROM hashlists ORDER BY created_at DESC"
     )
     return [
@@ -218,6 +212,7 @@ async def list_hashlists(conn: asyncpg.Connection) -> list[HashlistView]:
             hash_type=r["hash_type"],
             total=r["total"],
             cracked=r["cracked"],
+            sensitive=r["sensitive"],
         )
         for r in rows
     ]
@@ -320,9 +315,6 @@ def _dev_fields(r: asyncpg.Record) -> dict[str, object]:
 
 
 async def list_devices(conn: asyncpg.Connection) -> list[DeviceView]:
-    # Reads the current_devices snapshot (fed by Rust's collector in M1). The
-    # Rust in-memory fallback on an empty table has no analogue here (no live
-    # collector yet) — empty table → empty list; documented divergence.
     rows = await conn.fetch(
         "SELECT name, kind, temp, util, mem_used, mem_total, pstate, power_w, fan, "
         "clock_mhz, mem_clock_mhz, hashrate FROM current_devices ORDER BY kind DESC, name"

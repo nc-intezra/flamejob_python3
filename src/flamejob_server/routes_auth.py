@@ -7,22 +7,89 @@ their own keys (scoped by ``user_id`` on every statement). Mutations audited.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request
 
-from flamejob_api.schemas import ApiKeyCreate, ApiKeyCreated, ApiKeyView, MeResponse
+from flamejob_api.schemas import (
+    ApiKeyCreate,
+    ApiKeyCreated,
+    ApiKeyView,
+    LoginRequest,
+    LoginResponse,
+    MeResponse,
+)
 from flamejob_core import Role
 
 from . import queries
 from .audit import audit
-from .auth import AuthUser, generate_api_key
-from .deps import current_user, get_pool
-from .errors import BadRequest, NotFound
+from .auth import (
+    AuthUser,
+    generate_api_key,
+    hash_password,
+    issue_token,
+    verify_password,
+)
+from .config import Config
+from .crypto import Cipher
+from .deps import current_user, get_cipher, get_config, get_pool
+from .directory.login import try_directory_login
+from .errors import AppError, BadRequest, NotFound, TooManyRequests, Unauthorized
+from .ratelimit import LoginThrottle
 
 router = APIRouter(tags=["auth"])
+
+
+@lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    return hash_password("no such user")
+
+
+async def _login(
+    pool: asyncpg.Pool, cipher: Cipher, username: str, password: str
+) -> tuple[UUID, str, list[Role]]:
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, password_hash FROM users WHERE username = $1 AND NOT disabled", username
+        )
+    stored = row["password_hash"] if row is not None else None
+    # Always verify something, so timing doesn't reveal which names exist. Off the
+    # event loop: argon2 is slow on purpose.
+    ok = await asyncio.to_thread(verify_password, password, stored or _dummy_hash())
+    if ok and stored is not None:
+        async with pool.acquire() as conn:
+            return row["id"], username, await queries.load_roles_for(conn, row["id"])
+    found = await try_directory_login(pool, cipher, username, password)
+    if found is None:
+        raise Unauthorized("invalid credentials")
+    return found
+
+
+@router.post("/auth/login")
+async def login(
+    body: LoginRequest,
+    request: Request,
+    pool: asyncpg.Pool = Depends(get_pool),
+    cfg: Config = Depends(get_config),
+    cipher: Cipher = Depends(get_cipher),
+) -> LoginResponse:
+    """Local account first, then the directory if it is enabled."""
+    throttle: LoginThrottle = request.app.state.login_throttle
+    client = request.client.host if request.client is not None else "-"
+    if throttle.blocked(client, body.username):
+        raise TooManyRequests("too many failed logins; try again in a few minutes")
+    try:
+        user_id, username, roles = await _login(pool, cipher, body.username, body.password)
+    except AppError:
+        throttle.failed(client, body.username)
+        raise
+    throttle.succeeded(client, body.username)
+    token, expires_at = issue_token(cfg, user_id, username, roles)
+    return LoginResponse(token=token, expires_at=expires_at, roles=roles)
 
 
 @router.get("/auth/me")
@@ -39,7 +106,7 @@ async def list_api_keys(
         return await queries.list_api_keys(conn, user.id)
 
 
-@router.post("/auth/api-keys", status_code=status.HTTP_201_CREATED)
+@router.post("/auth/api-keys")
 async def create_api_key(
     body: ApiKeyCreate,
     user: AuthUser = Depends(current_user),
@@ -66,7 +133,7 @@ async def create_api_key(
     return ApiKeyCreated(id=key_id, name=name, prefix=prefix, key=secret, expires_at=expires_at)
 
 
-@router.delete("/auth/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/auth/api-keys/{key_id}", status_code=204)
 async def revoke_api_key(
     key_id: UUID,
     user: AuthUser = Depends(current_user),

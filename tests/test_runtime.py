@@ -1,126 +1,96 @@
-"""Phase 2e-1: scheduler runtime + singular-brain guard (live Postgres).
-
-Asserts the advisory lock makes the scheduler singular: the first supervisor on a
-database wins the lock and starts the scheduler; a second on the same database
-serves API-only; releasing the first frees the lock; and the config toggle keeps
-the scheduler off entirely.
-"""
+"""Exactly one process leads per database, and leadership moves when it is lost."""
 
 from __future__ import annotations
 
-import os
-import tempfile
-import uuid
-from collections.abc import AsyncIterator
+import asyncio
+from pathlib import Path
 
 import asyncpg
 import pytest
 
-from flamejob_db import apply
 from flamejob_server.config import AuthCfg, Config, DatabaseCfg, HashcatCfg, SchedulerCfg
-from flamejob_server.crypto import Cipher, key_from_config
-from flamejob_server.hub import AgentHub
-from flamejob_server.runtime import _LOCK_KEY, SchedulerSupervisor
-from helpers import MIGRATIONS_DIR, swap_db
+from flamejob_server.runtime import _LOCK_KEY, Leader
 
 pytestmark = pytest.mark.postgres
 
 
-def _cfg(dsn: str, data_dir: str, *, enabled: bool = True) -> Config:
-    return Config(
+class _Probe:
+    """Counts how many copies of the leader-only service are running."""
+
+    running = 0
+
+    def start(self) -> None:
+        _Probe.running += 1
+
+    async def stop(self) -> None:
+        _Probe.running -= 1
+
+
+def _leader(dsn: str, tmp: Path, enabled: bool = True) -> Leader:
+    _Probe.running = 0
+    cfg = Config(
         database=DatabaseCfg(dsn=dsn),
-        auth=AuthCfg(jwt_secret="phase2e-secret-0123456789abcdef-0123456789"),
-        hashcat=HashcatCfg(data_dir=data_dir),
+        auth=AuthCfg(jwt_secret="runtime-secret-0123456789abcdef0123"),
+        hashcat=HashcatCfg(data_dir=str(tmp)),
         scheduler=SchedulerCfg(enabled=enabled),
     )
+    return Leader(cfg, lambda: [_Probe()], retry_secs=0.05)
 
 
-@pytest.fixture
-async def db() -> AsyncIterator[tuple[asyncpg.Pool, str]]:
-    dsn = os.environ.get("FLAMEJOB_TEST_DSN")
-    if not dsn:
-        pytest.skip("FLAMEJOB_TEST_DSN not set")
-    testdb = f"flamejob_rt_{uuid.uuid4().hex[:12]}"
-    admin = await asyncpg.connect(dsn=swap_db(dsn, "postgres"))
-    await admin.execute(f'CREATE DATABASE "{testdb}"')
-    await admin.close()
-    test_dsn = swap_db(dsn, testdb)
-    pool = await asyncpg.create_pool(dsn=test_dsn)
-    assert pool is not None
-    await apply(pool, MIGRATIONS_DIR)
+async def _until(cond: object) -> None:
+    async with asyncio.timeout(5) if hasattr(asyncio, "timeout") else _Null():
+        while not cond():  # type: ignore[operator]
+            await asyncio.sleep(0.02)
+
+
+class _Null:
+    async def __aenter__(self) -> None: ...
+    async def __aexit__(self, *a: object) -> None: ...
+
+
+async def test_one_leader_and_takeover_on_exit(pg_dsn: str, tmp_path: Path) -> None:
+    first, second = _leader(pg_dsn, tmp_path), _leader(pg_dsn, tmp_path)
+    await first.start()
+    await second.start()
     try:
-        yield pool, test_dsn
+        assert first.active and not second.active and _Probe.running == 1
+        await first.stop()
+        await _until(lambda: second.active)
+        assert _Probe.running == 1
     finally:
-        await pool.close()
-        admin = await asyncpg.connect(dsn=swap_db(dsn, "postgres"))
-        await admin.execute(f'DROP DATABASE IF EXISTS "{testdb}"')
+        await first.stop()
+        await second.stop()
+    assert _Probe.running == 0
+
+
+async def test_losing_the_lock_session_stops_the_brain(pg_dsn: str, tmp_path: Path) -> None:
+    leader = _leader(pg_dsn, tmp_path)
+    await leader.start()
+    admin = await asyncpg.connect(pg_dsn)
+    try:
+        holder = "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted LIMIT 1"
+        old = await admin.fetchval(holder)
+        await admin.execute("SELECT pg_terminate_backend($1)", old)
+        # It steps down, then wins the lock again on a new session.
+        for _ in range(200):
+            if (now := await admin.fetchval(holder)) not in (None, old):
+                break
+            await asyncio.sleep(0.02)
+        assert now not in (None, old)
+        await _until(lambda: leader.active)
+        assert _Probe.running == 1
+    finally:
         await admin.close()
+        await leader.stop()
 
 
-def _sup(cfg: Config) -> SchedulerSupervisor:
-    return SchedulerSupervisor(cfg)
-
-
-async def test_single_brain_wins_lock_and_starts(db: tuple[asyncpg.Pool, str]) -> None:
-    pool, dsn = db
-    with tempfile.TemporaryDirectory() as data_dir:
-        cfg = _cfg(dsn, data_dir)
-        sup = _sup(cfg)
-        await sup.start(pool, AgentHub(), Cipher(key_from_config(cfg)))
-        try:
-            assert sup.active is True
-            assert sup.scheduler is not None
-            # The lock is genuinely held: an independent connection can't take it.
-            other = await asyncpg.connect(dsn=dsn)
-            try:
-                got = await other.fetchval("SELECT pg_try_advisory_lock($1)", _LOCK_KEY)
-                assert got is False
-            finally:
-                await other.close()
-        finally:
-            await sup.stop()
-        assert sup.active is False
-
-
-async def test_second_supervisor_serves_api_only(db: tuple[asyncpg.Pool, str]) -> None:
-    pool, dsn = db
-    with tempfile.TemporaryDirectory() as data_dir:
-        cfg = _cfg(dsn, data_dir)
-        first = _sup(cfg)
-        second = _sup(cfg)
-        await first.start(pool, AgentHub(), Cipher(key_from_config(cfg)))
-        try:
-            assert first.active is True
-            # Same database → the second brain loses the lock and runs API-only.
-            await second.start(pool, AgentHub(), Cipher(key_from_config(cfg)))
-            assert second.active is False
-            assert second.scheduler is None
-        finally:
-            await second.stop()
-            await first.stop()
-        # With the first released, the lock is now free for a new brain.
-        third = _sup(cfg)
-        await third.start(pool, AgentHub(), Cipher(key_from_config(cfg)))
-        try:
-            assert third.active is True
-        finally:
-            await third.stop()
-
-
-async def test_disabled_toggle_keeps_scheduler_off(db: tuple[asyncpg.Pool, str]) -> None:
-    pool, dsn = db
-    with tempfile.TemporaryDirectory() as data_dir:
-        cfg = _cfg(dsn, data_dir, enabled=False)
-        sup = _sup(cfg)
-        await sup.start(pool, AgentHub(), Cipher(key_from_config(cfg)))
-        try:
-            assert sup.active is False
-            assert sup.scheduler is None
-            # Lock was never taken → freely acquirable.
-            other = await asyncpg.connect(dsn=dsn)
-            try:
-                assert await other.fetchval("SELECT pg_try_advisory_lock($1)", _LOCK_KEY) is True
-            finally:
-                await other.close()
-        finally:
-            await sup.stop()
+async def test_disabled_scheduler_never_takes_the_lock(pg_dsn: str, tmp_path: Path) -> None:
+    leader = _leader(pg_dsn, tmp_path, enabled=False)
+    await leader.start()
+    conn = await asyncpg.connect(pg_dsn)
+    try:
+        assert not leader.active and _Probe.running == 0
+        assert await conn.fetchval("SELECT pg_try_advisory_lock($1)", _LOCK_KEY)
+    finally:
+        await conn.close()
+        await leader.stop()

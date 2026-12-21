@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncpg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from flamejob_api.schemas import DeviceSample, DeviceView
 from flamejob_core import Capability
@@ -18,11 +18,13 @@ _view_stats = require(Capability.VIEW_STATS)
 
 @router.get("/devices")
 async def list_devices(
+    request: Request,
     _user: object = Depends(_view_stats),
     pool: asyncpg.Pool = Depends(get_pool),
 ) -> list[DeviceView]:
     async with pool.acquire() as conn:
-        return await queries.list_devices(conn)
+        devices = await queries.list_devices(conn)
+    return devices or request.app.state.devices  # before the first sample is stored
 
 
 @router.get("/devices/{name}/history")
