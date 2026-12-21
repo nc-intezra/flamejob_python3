@@ -9,6 +9,9 @@ from pathlib import Path
 import asyncpg
 import pytest
 
+# The machine's own configuration must not leak into the tests.
+os.environ["FLAMEJOB_CONFIG"] = "/nonexistent"
+
 from flamejob_db import apply
 from flamejob_server.config import AuthCfg, Config
 from helpers import swap_db

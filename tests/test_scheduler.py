@@ -63,6 +63,40 @@ async def test_preempted_chunk_resumes_where_it_stopped(pg_dsn: str, tmp_path: P
         assert work < 1.3, f"the stopped chunk was searched again from its start: {a.runs}"
 
 
+async def test_rust_agents_never_leave_a_gap(pg_dsn: str, tmp_path: Path) -> None:
+    """They report only overall progress, which on several GPUs can run ahead of an
+    unfinished piece. Nothing may be skipped on its strength."""
+    async with (
+        Live(pg_dsn, tmp_path, target_secs=10) as s,
+        MockAgent(s, "slow", 6000, 1500, gap_free=False) as slow,
+        MockAgent(s, "fast", 6000, 20_000, gap_free=False) as fast,
+    ):
+        job = await s.job()
+        await s.wait(job, "running")
+        await s.pg.execute("UPDATE tasks SET started_at = now() - interval '5 minutes'")
+        while not slow.runs and not fast.runs:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.3)
+        await s.ok("POST", f"/jobs/{job}/preempt", json={"mode": "requeue", "force": True})
+        assert (await s.wait(job, "exhausted"))["state"] == "exhausted"
+        # Only runs that finished prove anything about what was searched.
+        sizes = {(t["off"], t["len"]) for t in await s.tasks(job) if t["state"] == "done"}
+        done = [r for a in (slow, fast) for r in a.runs if tuple(r) in sizes]
+        assert searched([_Runs(done)], 6000)[0] == 1.0  # type: ignore[list-item]
+
+
+class _Runs:
+    def __init__(self, runs: list[list[int]]) -> None:
+        self.runs = runs
+
+
+async def test_increment_runs_as_one_unsplit_chunk(pg_dsn: str, tmp_path: Path) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, keyspace=50_000) as a:
+        job = await s.job(extra_args=["--increment", "--increment-min=2"])
+        assert (await s.wait(job))["state"] == "exhausted"
+        assert [t["keyspace_len"] for t in a.tasks] == [0]  # no --skip/--limit
+
+
 async def test_failed_chunk_records_why_and_is_diagnosed(pg_dsn: str, tmp_path: Path) -> None:
     async with (
         Live(pg_dsn, tmp_path) as s,
@@ -80,6 +114,18 @@ async def test_failed_chunk_records_why_and_is_diagnosed(pg_dsn: str, tmp_path: 
         await s.ok("POST", "/jobs/clear")
         d = await s.ok("GET", f"/jobs/{job}/diagnosis")
         assert d["archived"] and "Token length" in d["error"]
+
+
+async def test_failed_jobs_are_never_called_exhausted(pg_dsn: str, tmp_path: Path) -> None:
+    """Between a chunk ending and its failure being recorded, a job looks as if it had no
+    work left. Rust v2.7.3 mostly takes that for "searched, nothing found"."""
+    async with (
+        Live(pg_dsn, tmp_path) as s,
+        MockAgent(s, "a", slots=2, fail=lambda t: "boom"),
+        MockAgent(s, "b", slots=2, fail=lambda t: "boom"),
+    ):
+        jobs = [await s.job("?d" * (1 + i % 4)) for i in range(20)]
+        assert {(await s.wait(j, secs=30))["state"] for j in jobs} == {"error"}
 
 
 async def test_one_bad_chunk_is_retried(pg_dsn: str, tmp_path: Path) -> None:

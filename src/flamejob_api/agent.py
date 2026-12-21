@@ -110,6 +110,10 @@ class Progress(BaseModel):
     recovered: int
     state: str
     eta: datetime | None = None
+    # How much of the chunk is searched without gaps, in keyspace units. ``progress`` adds
+    # up every device, so on a multi-GPU agent it can run ahead of an unfinished piece:
+    # only this says where another run may safely continue. Rust agents don't send it.
+    searched: int | None = None
 
 
 class Cracked(BaseModel):

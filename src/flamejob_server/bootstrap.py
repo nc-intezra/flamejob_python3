@@ -15,6 +15,9 @@ from .config import AuthCfg, Config
 
 _log = logging.getLogger("flamejob.bootstrap")
 
+# The built-in default, and the placeholders of the example configurations.
+_PUBLIC_SECRETS = (AuthCfg().jwt_secret, "", "CHANGE-ME", "change-me-in-production")
+
 
 class StartupRefused(SystemExit):
     """The configuration is unsafe to run; the message says how to fix it."""
@@ -24,9 +27,9 @@ def check_secrets(cfg: Config) -> None:
     """FJ-001: refuse the public default signing secret, with which anyone can mint a
     superadmin session. Also refuse a data-key file that is configured but unusable:
     falling back to a key derived from the JWT secret would hide the mistake."""
-    if cfg.auth.jwt_secret == AuthCfg().jwt_secret and not cfg.allow_dev_secret:
+    if cfg.auth.jwt_secret in _PUBLIC_SECRETS and not cfg.allow_dev_secret:
         raise StartupRefused(
-            "flamejobd: [auth].jwt_secret is still the built-in default, which is public. "
+            "flamejobd: [auth].jwt_secret is still a published default. "
             "Set FJ_AUTH__JWT_SECRET (or [auth].jwt_secret) to a random value, e.g. "
             "`openssl rand -hex 32`. If this database already holds cracked passwords and has "
             "no [crypto].plaintext_key_file, they are encrypted with a key derived from the "

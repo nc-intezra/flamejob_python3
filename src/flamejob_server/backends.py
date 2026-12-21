@@ -38,6 +38,13 @@ class JobInputs:
     extra_args: list[str]
     hash_file: str = ""
     total_keyspace: int = 0
+    # hashcat can't split this attack: one chunk of nominal size 1, run without
+    # --skip/--limit. (Rust v2.7.3 splits it anyway and every such job fails.)
+    whole: bool = False
+
+    def span(self, length: int) -> int:
+        """The length to give hashcat; 0 leaves out ``--skip``/``--limit``."""
+        return 0 if self.whole else length
 
 
 class SizingUnavailable(Exception):
@@ -90,7 +97,7 @@ class FleetBackend:
             wordlist2=inputs.wordlist2_id,
             rules=inputs.rule_ids,
             keyspace_offset=offset,
-            keyspace_len=length,
+            keyspace_len=inputs.span(length),
             extra_args=inputs.extra_args,
         )
 
@@ -156,7 +163,7 @@ class LocalBackend:
             secondary=inputs.secondary,
             rules=inputs.rule_paths,
             keyspace_offset=offset,
-            keyspace_len=length,
+            keyspace_len=inputs.span(length),
             extra_args=inputs.extra_args,
         )
 

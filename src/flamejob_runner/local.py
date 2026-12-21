@@ -114,8 +114,11 @@ def _as_int(v: object) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
-def parse_status(line: str, task_id: UUID) -> StatusUpdate | None:
-    """One ``--status-json`` line, or None if the line is anything else."""
+def parse_status(line: str, task: RunnerTask) -> StatusUpdate | None:
+    """One ``--status-json`` line, or None if the line is anything else.
+
+    Always RUNNING: with ``--increment`` hashcat reports each mask length as finished, so
+    only its exit says the run is over."""
     if not line.startswith("{"):
         return None
     try:
@@ -139,15 +142,19 @@ def parse_status(line: str, task_id: UUID) -> StatusUpdate | None:
     if stop > 0:
         with contextlib.suppress(OverflowError, OSError, ValueError):
             eta = datetime.fromtimestamp(stop, timezone.utc)
+    searched: int | None = None
+    restore = s.get("restore_point")
+    if task.keyspace_len > 0 and isinstance(restore, int):
+        searched = min(max(restore - task.keyspace_offset, 0), task.keyspace_len)
     return StatusUpdate(
-        task_id=task_id,
+        task_id=task.task_id,
         progress=progress,
         speed=sum(d.speed for d in devices),
         recovered=_as_int(rec[0]) if isinstance(rec, list) and rec else 0,
         eta=eta,
-        # 5 = exhausted, 6 = cracked; everything else is judged by the exit code.
-        state=TaskState.DONE if s["status"] in (5, 6) else TaskState.RUNNING,
+        state=TaskState.RUNNING,
         device_speeds=devices,
+        searched=searched,
     )
 
 
@@ -261,26 +268,26 @@ class LocalRunner:
         except OSError as exc:
             raise RunnerError(_os_error(exc)) from exc
         self._children[task.task_id] = proc
-        pump = asyncio.create_task(self._pump(task.task_id, proc, sink))
+        pump = asyncio.create_task(self._pump(task, proc, sink))
         self._pumps.add(pump)
         pump.add_done_callback(self._pumps.discard)
         return RunHandle(task_id=task.task_id)
 
     async def _pump(
-        self, task_id: UUID, proc: asyncio.subprocess.Process, sink: StatusSink
+        self, task: RunnerTask, proc: asyncio.subprocess.Process, sink: StatusSink
     ) -> None:
+        task_id = task.task_id
         tail = _OutputTail()
-        last = TaskState.RUNNING
         last_progress = 0.0
         assert proc.stdout is not None and proc.stderr is not None  # noqa: S101  both PIPE
         err_reader = asyncio.create_task(_drain(proc.stderr, tail))
         try:
             async for line in _lines(proc.stdout):
-                update = parse_status(line, task_id)
+                update = parse_status(line, task)
                 if update is None:
                     tail.push(line)
                     continue
-                last, last_progress = update.state, update.progress
+                last_progress = update.progress
                 await sink.put(update)
             rc = await proc.wait()
             with contextlib.suppress(asyncio.TimeoutError):
@@ -288,8 +295,6 @@ class LocalRunner:
             if self._children.pop(task_id, None) is None:
                 return  # cancelled: end the stream with no terminal status
             state, error = exit_outcome(rc, tail.text())
-            if state is TaskState.DONE and last is TaskState.DONE:
-                return  # hashcat already reported its final status
             if state is TaskState.FAILED:
                 _log.warning("hashcat run failed: task=%s %s", task_id, error)
             await sink.put(

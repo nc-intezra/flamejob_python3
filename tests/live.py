@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import socket
@@ -159,9 +160,11 @@ class MockAgent:
         slots: int = 1,
         fail: Callable[[dict[str, Any]], str | None] = lambda task: None,
         instance_token: str = "",
+        gap_free: bool = True,  # False: like a Rust agent, doesn't report ``searched``
     ) -> None:
         self.live, self.name, self.keyspace, self.rate = live, name, keyspace, rate
         self.slots, self.fail, self.instance_token = slots, fail, instance_token
+        self.gap_free = gap_free
         self.runs: list[list[int]] = []  # [offset, searched]
         self.tasks: list[dict[str, Any]] = []
         self.current: dict[str, asyncio.Task[None]] = {}
@@ -227,11 +230,15 @@ class MockAgent:
                 await self.send(
                     type="progress", task_id=tid, progress=done / n, speed=self.rate,
                     recovered=0, state="running",
+                    **({"searched": done} if self.gap_free else {}),
                 )
             await self.send(type="task_done", task_id=tid, state="done")
         except asyncio.CancelledError:
             # What fj-agent sends for a killed run.
-            await self.send(type="task_done", task_id=tid, state="running")
+            with contextlib.suppress(websockets.ConnectionClosed):
+                await self.send(type="task_done", task_id=tid, state="running")
+        except websockets.ConnectionClosed:
+            pass
 
 
 def searched(agents: list[MockAgent], keyspace: int) -> tuple[float, float]:

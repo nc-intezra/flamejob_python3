@@ -26,7 +26,6 @@ from .errors import Forbidden, Unauthorized
 from .hub import AgentHub
 from .submit import Submitter
 
-
 # Only documents the scheme (the "Authorize" box on /docs); _bearer does the checking.
 _SCHEME = HTTPBearer(scheme_name="bearer", bearerFormat="JWT", auto_error=False)
 

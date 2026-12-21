@@ -61,6 +61,11 @@ async def test_cracks_with_real_hashcat(pg_dsn: str, tmp_path: Path) -> None:
         mask = await s.job("?1?1?d", hashlist, extra_args=["-1", "yz"])
         assert (await s.wait(mask, secs=60))["cracked"] == 3
 
+        # hashcat refuses --skip/--limit with --increment.
+        grow = await s.hashlist(_md5("q", "abc"))
+        view = await s.wait(await s.job("?l?l?l", grow, extra_args=["--increment"]), secs=60)
+        assert (view["state"], view["cracked"]) == ("completed", 2)
+
         # Nothing sensitive stays on the worker.
         assert list((tmp_path / "agent" / "jobs").iterdir()) == []
         assert (tmp_path / "agent" / "pki" / "agent.key.pem").stat().st_mode & 0o077 == 0

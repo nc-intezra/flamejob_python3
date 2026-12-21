@@ -271,6 +271,12 @@ def validate(tokens: list[str], attack_mode: int) -> Report:
     return Report(ok=not errors, normalized=[] if errors else normalized, errors=errors)
 
 
+def runs_whole(extra_args: list[str]) -> bool:
+    """Whether these (validated) arguments rule out ``--skip``/``--limit``: hashcat won't
+    split an ``--increment`` run, so it has to be a single chunk."""
+    return any(a == "-i" or a.partition("=")[0] == "--increment" for a in extra_args)
+
+
 def tokenize(raw: str) -> list[str]:
     """Split like a shell would, without a shell: quotes and backslashes group and
     escape; nothing is ever expanded or substituted."""

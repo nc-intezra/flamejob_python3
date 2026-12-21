@@ -65,9 +65,11 @@ def test_parse_bind() -> None:
             parse_bind(bad)
 
 
-def test_startup_refuses_public_secret_and_broken_key_file(tmp_path: object) -> None:
+def test_startup_refuses_public_secret_and_broken_key_file() -> None:
     with pytest.raises(StartupRefused, match="jwt_secret"):
         check_secrets(Config())
+    with pytest.raises(StartupRefused, match="jwt_secret"):
+        check_secrets(Config(auth=AuthCfg(jwt_secret="CHANGE-ME")))
     check_secrets(Config(allow_dev_secret=True))
     auth = AuthCfg(jwt_secret="x" * 40)
     with pytest.raises(StartupRefused, match="plaintext_key_file"):

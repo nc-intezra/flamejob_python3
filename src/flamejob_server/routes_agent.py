@@ -267,6 +267,7 @@ async def _handle(
                     recovered=msg.recovered,
                     eta=msg.eta,
                     state=_parse_task_state(msg.state),
+                    searched=msg.searched,
                 )
             )
     elif isinstance(msg, Cracked):

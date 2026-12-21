@@ -286,6 +286,7 @@ class Worker:
                         recovered=u.recovered,
                         state=u.state.value,
                         eta=u.eta,
+                        searched=u.searched,
                     )
                 )
                 shipped = await self._ship_cracks(tid, outfile, shipped, final=False)

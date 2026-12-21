@@ -6,13 +6,14 @@ target-duration chunk onto every free eligible slot (fair-share decides whose tu
 is), and when the reservoir is dry an idle agent may re-search the tail of a straggler.
 On a single box the keyspace is pre-split and a pending chunk fills each free slot.
 
-Three behaviours deliberately differ from Rust v2.7.3, where each was reproduced as a
+Four behaviours deliberately differ from Rust v2.7.3, where each was reproduced as a
 defect (see ``docs/parity-v2.7.3.md``):
 
 - a job is finished only once its whole keyspace has been handed out;
 - a straggler is cancelled only after it reaches the point its helper started from, and
   a cancelled loser is not treated as a failed chunk;
-- a stopped chunk keeps its last progress, so preemption resumes where it stopped.
+- a stopped chunk keeps the point it was searched up to, so preemption resumes there;
+- an attack hashcat cannot split (``--increment``) runs as a single chunk.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from .fill_plan import (
     plan_fill_pass,
     reservoir_from_rows,
 )
+from .hcargs import runs_whole
 from .hub import AgentHub
 from .ingest import store_plains
 from .metrics import Metrics
@@ -188,8 +190,13 @@ class Scheduler:
         )
 
         self._inflight: dict[UUID, UUID] = {}  # task_id -> job_id
+        # task_id -> job_id while a finished chunk's outcome is being recorded. Until then
+        # its job looks as if it had no work left.
+        self._settling: dict[UUID, UUID] = {}
         self._inputs: dict[UUID, JobInputs] = {}  # job_id -> inputs
         self._progress: dict[UUID, tuple[float, int]] = {}  # task_id -> (progress, speed)
+        # task_id -> units searched without gaps; absent if the agent doesn't report it.
+        self._searched: dict[UUID, int] = {}
         self._eta: dict[UUID, _EtaState] = {}  # job_id -> ETA state
         self._retries: dict[UUID, int] = {}  # task_id -> attempts
         self._sizing_failures: dict[UUID, int] = {}  # job_id -> failed probes
@@ -469,7 +476,8 @@ class Scheduler:
             hash_file = self._data_dir / "jobs" / f"{job_id}.hashes"
             await asyncio.to_thread(_write_lines, hash_file, hashes)
             inputs.hash_file = str(hash_file)
-        inputs.total_keyspace = await self._backend.keyspace(inputs)
+        inputs.whole = runs_whole(inputs.extra_args)
+        inputs.total_keyspace = 1 if inputs.whole else await self._backend.keyspace(inputs)
         return inputs
 
     # ---- handing out work ----
@@ -767,15 +775,17 @@ class Scheduler:
                 if task_id in self._retired:
                     continue
                 # Progress only moves forward: the closing frame of a stopped chunk
-                # carries 0, which would lose the offset a handoff resumes from.
+                # carries 0.
                 progress = max(u.progress, self._progress.get(task_id, (0.0, 0))[0])
                 self._progress[task_id] = (progress, u.speed)
+                if u.searched is not None:
+                    self._searched[task_id] = max(u.searched, self._searched.get(task_id, 0))
                 await self._exec(
-                    "UPDATE tasks SET progress = $1, speed = $2, state = $3::task_state, "
-                    "updated_at = now() WHERE id = $4",
+                    # Not the state: a chunk ends when _finalize_chunk says so.
+                    "UPDATE tasks SET progress = $1, speed = $2, updated_at = now() "
+                    "WHERE id = $3",
                     progress,
                     u.speed,
-                    u.state.value,
                     task_id,
                 )
                 if self._backend.remote:
@@ -797,13 +807,17 @@ class Scheduler:
             except (asyncpg.PostgresError, OSError):
                 # One lost update must not strand the chunk; the final state is retried.
                 _log.warning("status update for chunk %s lost", task_id, exc_info=True)
-        while True:
-            try:
-                await self._finalize_chunk(job_id, task_id, last, error)
-                break
-            except (asyncpg.PostgresError, OSError):
-                _log.warning("finalizing chunk %s failed; retrying", task_id, exc_info=True)
-                await asyncio.sleep(_TICK_SECS)
+        self._settling[task_id] = job_id
+        try:
+            while True:
+                try:
+                    await self._finalize_chunk(job_id, task_id, last, error)
+                    break
+                except (asyncpg.PostgresError, OSError):
+                    _log.warning("finalizing chunk %s failed; retrying", task_id, exc_info=True)
+                    await asyncio.sleep(_TICK_SECS)
+        finally:
+            del self._settling[task_id]
         self._hub.wake.set()
 
     async def _settle_overlap(self, job_id: UUID) -> None:
@@ -817,7 +831,7 @@ class Scheduler:
             "SELECT s.id AS spec, s.keyspace_offset AS m, s.keyspace_len AS slen, "
             "s.progress AS sprog, s.state::text AS sstate, "
             "p.id AS parent, p.keyspace_offset AS poff, p.keyspace_len AS plen, "
-            "p.progress AS pprog, p.state::text AS pstate "
+            "p.state::text AS pstate "
             "FROM tasks s JOIN tasks p ON p.id = s.parent_task_id "
             "WHERE s.job_id = $1 AND s.speculative "
             "AND s.state IN ('running','done') AND p.state IN ('running','done') "
@@ -825,7 +839,9 @@ class Scheduler:
             job_id,
         ):
             m, end = r["m"], r["m"] + r["slen"]
-            parent_at = r["poff"] + math.floor(r["plen"] * min(max(r["pprog"], 0.0), 1.0))
+            # Known gap-free ground only: cutting the straggler short on its progress
+            # figure could leave part of the keyspace unsearched.
+            parent_at = r["poff"] + self._searched.get(r["parent"], 0)
             spec_at = m + math.floor(r["slen"] * min(max(r["sprog"], 0.0), 1.0))
             if r["pstate"] == "done":
                 await self._retire(r["spec"], spec_at - m)
@@ -860,6 +876,7 @@ class Scheduler:
     ) -> None:
         self._inflight.pop(task_id, None)
         self._progress.pop(task_id, None)
+        searched = self._searched.pop(task_id, 0)
         if task_id in self._retired:
             self._retired.discard(task_id)
             return  # the row already says what it covered; the backstop ends the job
@@ -875,6 +892,14 @@ class Scheduler:
             else:
                 end = "done" if last is TaskState.DONE else "failed"
             await self._set_task(task_id, end)
+            if end == "paused":
+                # What a handoff may skip. Unknown (a Rust agent) counts as nothing.
+                await self._exec(
+                    "UPDATE tasks SET progress = $2::float8 / GREATEST(keyspace_len, 1) "
+                    "WHERE id = $1",
+                    task_id,
+                    searched,
+                )
             if self._inflight_count_for(job_id) == 0:
                 self._inputs.pop(job_id, None)
             return
@@ -886,12 +911,14 @@ class Scheduler:
             await self._set_job_terminal(job_id, "completed")
         elif last is TaskState.DONE:
             await self._set_task(task_id, "done")
+            if self._backend.remote:
+                await self._settle_overlap(job_id)
             pending = await self._val(
                 "SELECT count(*) FROM tasks WHERE job_id = $1 AND state = 'pending'", job_id
             )
             if (
                 pending == 0
-                and self._inflight_count_for(job_id) == 0
+                and not self._unsettled(job_id, besides=task_id)
                 and not await self._has_undrawn(job_id)
             ):
                 await self._finish(job_id)
@@ -1003,11 +1030,16 @@ class Scheduler:
             "AND t.state IN ('pending','running'))"
         ):
             job_id = r["id"]
-            if self._inflight_count_for(job_id) > 0 or await self._has_undrawn(job_id):
+            if self._unsettled(job_id) or await self._has_undrawn(job_id):
                 continue
-            if self._backend.remote and job_id not in self._inputs:
-                # Restarted between chunks: its size is unknown, so "all drawn chunks
-                # ended" proves nothing. Run it again rather than call it searched.
+            failed = await self._val(
+                "SELECT count(*) FROM tasks WHERE job_id = $1 AND state = 'failed' "
+                "AND NOT speculative",
+                job_id,
+            )
+            if failed or (self._backend.remote and job_id not in self._inputs):
+                # Restarted between chunks, or while recording a failure: "all drawn
+                # chunks ended" proves nothing. Run it again rather than call it searched.
                 total, cracked = await self._counts(job_id)
                 if not (total > 0 and cracked >= total):
                     await self._exec("UPDATE jobs SET state = 'queued' WHERE id = $1", job_id)
@@ -1037,7 +1069,10 @@ class Scheduler:
     def _cleanup(self, job_id: UUID) -> None:
         for tid in [t for t, j in self._inflight.items() if j == job_id]:
             self._inflight.pop(tid, None)
-        self._inputs.pop(job_id, None)
+        inputs = self._inputs.pop(job_id, None)
+        if inputs is not None and inputs.hash_file:
+            with contextlib.suppress(OSError):
+                Path(inputs.hash_file).unlink()
         self._eta.pop(job_id, None)
         self._reslice_at.pop(job_id, None)
 
@@ -1126,6 +1161,12 @@ class Scheduler:
 
     def _inflight_count_for(self, job_id: UUID) -> int:
         return sum(1 for j in self._inflight.values() if j == job_id)
+
+    def _unsettled(self, job_id: UUID, besides: UUID | None = None) -> bool:
+        """Whether any other chunk of the job is running or having its end recorded."""
+        return self._inflight_count_for(job_id) > 0 or any(
+            j == job_id and t != besides for t, j in self._settling.items()
+        )
 
     async def _cancel_inflight_for(self, job_id: UUID) -> None:
         for task_id, j in list(self._inflight.items()):
