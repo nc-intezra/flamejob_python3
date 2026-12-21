@@ -36,6 +36,7 @@ from flamejob_api.schemas import (
     MeResponse,
     TaskView,
 )
+from flamejob_core.tls import client_context
 
 _M = TypeVar("_M", bound=BaseModel)
 
@@ -86,7 +87,11 @@ class Client:
     ) -> None:
         headers = {"authorization": f"Bearer {token}"} if token else {}
         self._http = httpx.Client(
-            base_url=base.rstrip("/"), headers=headers, timeout=30, transport=transport
+            base_url=base.rstrip("/"),
+            headers=headers,
+            timeout=30,
+            verify=client_context(),  # the system's roots; httpx's default is its own list
+            transport=transport,
         )
 
     def close(self) -> None:

@@ -1,4 +1,4 @@
-"""Trust for the control-plane connection, shared by the WebSocket and HTTP clients."""
+"""How clients trust the control plane: the agent, ``fj``, the TUI and the client library."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 import ssl
 from pathlib import Path
 
-_log = logging.getLogger("flamejob.agent")
+_log = logging.getLogger("flamejob.tls")
 _PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
 
 

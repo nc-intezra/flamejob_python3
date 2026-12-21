@@ -17,9 +17,10 @@ import httpx
 import websockets
 from websockets.asyncio.client import ClientConnection
 
+from flamejob_core.tls import TlsConfigError, client_context
+
 from . import gpu
 from .enroll import EnrollError, enroll
-from .tls import TlsConfigError, client_context
 from .worker import AgentRejected, Worker, WorkerOptions
 
 _log = logging.getLogger("flamejob.agent")

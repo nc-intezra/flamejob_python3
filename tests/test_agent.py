@@ -13,8 +13,8 @@ import pytest
 from flamejob_agent import gpu, winservice, xorg
 from flamejob_agent.enroll import EnrollError
 from flamejob_agent.main import AgentSetupError, build_parser, ensure_data_dir, run_agent
-from flamejob_agent.tls import TlsConfigError, client_context
 from flamejob_core import DeviceSpeed
+from flamejob_core.tls import TlsConfigError, client_context
 from live import Live
 from test_local_runner import HASHCAT, needs_hashcat
 
