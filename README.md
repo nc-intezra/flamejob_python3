@@ -38,6 +38,10 @@ Put the token and server URL in `/etc/flamejob-agent/agent.env` and start `flame
 `sudo fj-agent setup-xorg` sets up fan control on a headless box. For a single machine
 without agents, leave `[scheduler].runner = "local"`; for a fleet set it to `"remote"`.
 
+If the server's certificate comes from a private CA, give agents `--ca-bundle` (or
+`FJ_AGENT_CA_BUNDLE`). `fj` and `flamejob-tui` use the system's certificates; set
+`SSL_CERT_FILE` to point them at another file.
+
 There is also a `Dockerfile` and `deploy/docker-compose.yml` for the control plane.
 
 ## Moving from the Rust server
@@ -85,4 +89,5 @@ Without `FLAMEJOB_TEST_DSN` the database tests are skipped; without a working ha
 with `pocl-opencl-icd` will do) so are the ones that really crack hashes.
 
 `tools/conformance/` checks the port against the Rust source and binary: `compare.py` fuzzes
-the pure logic, `api_diff.py` replays API calls against both servers.
+the pure logic, `api_diff.py` replays API calls against both servers, and `soak.py`
+checks that the scheduler skips nothing while agents fail and the server restarts.

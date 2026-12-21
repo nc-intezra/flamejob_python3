@@ -10,6 +10,7 @@ import pytest
 
 from flamejob_cli import main as fj
 from flamejob_client import Client, token_path
+from flamejob_core.tls import client_context
 from flamejob_tui import Dashboard, fmt_eta, fmt_speed, short_num
 from live import HASH, PASSWORD, Live, MockAgent
 
@@ -113,3 +114,12 @@ async def test_tui_shows_and_controls_jobs(pg_dsn: str, tmp_path: Path) -> None:
                 await until(lambda: len(app.snap.jobs) == 1)
                 await pilot.press("C")
                 await until(lambda: not app.snap.jobs and not app.snap.hidden)
+
+
+def test_client_uses_the_systems_certificates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx's own default ignores a private CA that the machine trusts."""
+    used: list[object] = []
+    ctx = client_context()
+    monkeypatch.setattr("flamejob_client.client_context", lambda: used.append(ctx) or ctx)
+    Client("https://localhost:1")
+    assert used == [ctx]
