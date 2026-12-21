@@ -72,11 +72,21 @@ extend-immutable-calls = [
 [tool.mypy]
 python_version = "3.10"
 strict = true
-packages = ["flamejob_core", "flamejob_api", "flamejob_db", "flamejob_runner", "flamejob_server"]
+packages = [
+    "flamejob_agent",
+    "flamejob_api",
+    "flamejob_cli",
+    "flamejob_client",
+    "flamejob_core",
+    "flamejob_db",
+    "flamejob_runner",
+    "flamejob_server",
+    "flamejob_tui",
+]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*", "ldap3", "ldap3.*", "pynvml", "python_multipart.*"]
+module = ["asyncpg", "asyncpg.*", "ldap3", "ldap3.*", "pynvml", "python_multipart.*", "servicemanager", "win32service", "win32serviceutil"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
