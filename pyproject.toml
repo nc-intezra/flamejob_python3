@@ -1,34 +1,56 @@
 [project]
 name = "flamejob"
 version = "2.7.3"
-description = "flamejob — distributed hashcat job queue (Python 3.10+ port of nc-intezra/flamejob, Rust v2.2.0)"
+description = "flamejob — distributed hashcat job queue (Python port of nc-intezra/flamejob v2.7.3)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
     "pydantic>=2.5",
-    "pydantic-settings>=2.1",
-    "pyjwt>=2.8",
-    "argon2-cffi>=23.1",
-    "cryptography>=42.0",
-    "asyncpg>=0.29",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
-# Phases 1+ pull these in; kept out of the base install so Phase 0 is lean.
-server = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9", "prometheus-client>=0.20", "ldap3>=2.9"]
-agent = ["websockets>=12.0", "httpx>=0.27", "nvidia-ml-py>=12.535", "psutil>=5.9"]
-tui = ["textual>=0.60"]
-cli = ["typer>=0.12"]
+server = [
+    "argon2-cffi>=23.1",
+    "asyncpg>=0.29",
+    "cryptography>=42.0",
+    "fastapi>=0.115",
+    "ldap3>=2.9",
+    "nvidia-ml-py>=12.535",
+    "prometheus-client>=0.20",
+    "psutil>=5.9",
+    "pydantic-settings>=2.3",
+    "pyjwt>=2.8",
+    "python-multipart>=0.0.12",
+    "tomli>=2.0; python_version < '3.11'",
+    "uvicorn[standard]>=0.30",
+]
+agent = [
+    "cryptography>=42.0",
+    "psutil>=5.9",
+    "pywin32>=306; sys_platform == 'win32'",
+    "websockets>=15.0",
+]
+tui = ["textual>=0.80"]
+all = ["flamejob[server,agent,tui]"]
 dev = [
+    "flamejob[all]",
+    "mypy>=1.9",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
-    "mypy>=1.9",
-    "types-psutil",
     "ruff>=0.4",
-    "httpx>=0.27",
-    "testcontainers[postgres]>=4.0",
+    "types-psutil",
 ]
+
+[project.scripts]
+flamejobd = "flamejob_server.main:main"
+fj-agent = "flamejob_agent.main:main"
+fj = "flamejob_cli:main"
+flamejob-tui = "flamejob_tui:main"
+
+[project.urls]
+Repository = "https://github.com/nc-intezra/flamejob_python3"
 
 [build-system]
 requires = ["hatchling"]
@@ -36,11 +58,22 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = [
-    "src/flamejob_core",
+    "src/flamejob_agent",
     "src/flamejob_api",
+    "src/flamejob_cli",
+    "src/flamejob_client",
+    "src/flamejob_core",
     "src/flamejob_db",
+    "src/flamejob_runner",
     "src/flamejob_server",
+    "src/flamejob_tui",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"migrations" = "flamejob_db/migrations"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "migrations", "tests", "deploy", "README.md", "LICENSE"]
 
 # ---- tooling ----
 [tool.ruff]
@@ -69,15 +102,26 @@ extend-immutable-calls = [
 # tests; keep SQL-injection lint (S608) loud everywhere.
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["ASYNC110", "ASYNC240", "S101", "S104", "S105", "S106", "S108", "S603", "S607"]
+"tools/**" = ["ASYNC", "S"]
 
 [tool.mypy]
 python_version = "3.10"
 strict = true
-packages = ["flamejob_core", "flamejob_api", "flamejob_db", "flamejob_runner", "flamejob_server"]
+packages = [
+    "flamejob_agent",
+    "flamejob_api",
+    "flamejob_cli",
+    "flamejob_client",
+    "flamejob_core",
+    "flamejob_db",
+    "flamejob_runner",
+    "flamejob_server",
+    "flamejob_tui",
+]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*", "ldap3", "ldap3.*", "pynvml", "python_multipart.*"]
+module = ["asyncpg", "asyncpg.*", "ldap3", "ldap3.*", "pynvml", "python_multipart.*", "servicemanager", "win32service", "win32serviceutil"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

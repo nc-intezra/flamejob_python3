@@ -40,8 +40,9 @@ def password_is_bindable(password: str) -> bool:
 
 def ad_sub_code(diagnostic: str) -> str | None:
     """The ``data 52e`` code in an AD bind failure."""
-    m = re.search(r"data ([0-9a-f]+)", diagnostic.lower())
-    return m.group(1) if m else None
+    parts = diagnostic.lower().split("data ")
+    m = re.match(r"[0-9a-f]+", parts[1]) if len(parts) > 1 else None
+    return m.group() if m else None
 
 
 def describe_bind_error(result_code: int, sub_code: str | None) -> str:

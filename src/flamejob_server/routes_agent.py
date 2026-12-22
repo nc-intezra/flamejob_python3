@@ -185,7 +185,11 @@ async def download_file(
         raise Unauthorized("missing agent certificate")
     async with pool.acquire() as conn:
         try:
-            agent_id = await _agent_for_cert(conn, bytes.fromhex(cert_hex).decode())
+            cert_pem = bytes.fromhex(cert_hex).decode()
+        except ValueError as exc:
+            raise Unauthorized("bad certificate encoding") from exc
+        try:
+            agent_id = await _agent_for_cert(conn, cert_pem)
         except ValueError as exc:
             raise Unauthorized("bad certificate") from exc
         if agent_id is None:
@@ -263,6 +267,7 @@ async def _handle(
                     recovered=msg.recovered,
                     eta=msg.eta,
                     state=_parse_task_state(msg.state),
+                    searched=msg.searched,
                 )
             )
     elif isinstance(msg, Cracked):
@@ -333,8 +338,9 @@ async def agent_stream(ws: WebSocket) -> None:
                 hello.instance_token,
             )
 
-    await ws.send_text(Welcome(agent_id=agent_id).model_dump_json())
     sendq: asyncio.Queue[ServerMsg] = asyncio.Queue(maxsize=64)
+    # Through the queue: an agent that is already gone must still be marked offline below.
+    sendq.put_nowait(Welcome(agent_id=agent_id))
     await hub.register(agent_id, hello.name, sendq)
     _log.info("agent %s connected (%s)", hello.name, hello.os or "unknown os")
     writer = asyncio.create_task(_writer(ws, sendq))

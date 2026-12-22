@@ -33,7 +33,7 @@ from .cloud.scaler import Autoscaler
 from .config import Config
 from .crypto import Cipher, key_from_config
 from .directory import routes as routes_directory
-from .errors import install_error_handlers
+from .errors import ApiResponse, install_error_handlers
 from .events import EventBus
 from .hub import AgentHub
 from .listeners import SiteHttps
@@ -60,6 +60,19 @@ _ROUTERS = (
     routes_telemetry,
     routes_agent,
 )
+
+
+_TAGS = [
+    {"name": "auth", "description": "Login and identity"},
+    {"name": "jobs", "description": "Job queue and control"},
+    {"name": "hashlists", "description": "Hashlists and cracked results"},
+    {"name": "files", "description": "Wordlist / rule / mask uploads"},
+    {"name": "telemetry", "description": "Device metrics"},
+    {"name": "agents", "description": "Distributed worker fleet"},
+    {"name": "directory", "description": "AD/LDAP directory auth, pools and quotas"},
+    {"name": "cloud", "description": "Cloud burst autoscaler"},
+    {"name": "meta", "description": "Health, settings and events"},
+]
 
 
 def _leader(app: FastAPI, cfg: Config, pool: asyncpg.Pool) -> Leader:
@@ -112,11 +125,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     app = FastAPI(
         title="flamejob",
-        description="Distributed hashcat job queue — control-plane API",
+        description="Distributed hashcat queue API",
+        license_info={"name": "MIT", "identifier": "MIT"},
+        openapi_tags=_TAGS,
         version=version(),
         lifespan=lifespan,
         docs_url=None,  # /docs is the bundled RapiDoc page
         redoc_url=None,
+        default_response_class=ApiResponse,
     )
     state = app.state
     state.cfg = cfg

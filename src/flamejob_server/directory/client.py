@@ -94,13 +94,19 @@ class _Tls(ldap3.Tls):  # type: ignore[misc]
     def __init__(self, context: ssl.SSLContext) -> None:
         super().__init__()
         self._context = context
+        self.error: str | None = None
 
     def wrap_socket(self, connection: Any, do_handshake: bool = False) -> None:
-        connection.socket = self._context.wrap_socket(
-            connection.socket,
-            do_handshake_on_connect=do_handshake,
-            server_hostname=connection.server.host,
-        )
+        try:
+            connection.socket = self._context.wrap_socket(
+                connection.socket,
+                do_handshake_on_connect=do_handshake,
+                server_hostname=connection.server.host,
+            )
+        except ssl.SSLCertVerificationError as exc:
+            # Kept here because ldap3 buries it in nested tuples.
+            self.error = f"certificate not trusted: {exc.verify_message}"
+            raise
 
 
 def server_address(cfg: DirectoryConfig, server: str) -> tuple[str, int]:
@@ -126,12 +132,13 @@ def _url(cfg: DirectoryConfig, server: str) -> str:
 def _connect(cfg: DirectoryConfig, server: str, user: str, password: str) -> ldap3.Connection:
     """An open, TLS-protected (unless plaintext) but not yet bound connection."""
     host, port = server_address(cfg, server)
+    tls = _Tls(tls_context(cfg)) if cfg.transport != "plaintext" else None
     conn = ldap3.Connection(
         ldap3.Server(
             host,
             port=port,
             use_ssl=cfg.transport == "ldaps",
-            tls=_Tls(tls_context(cfg)) if cfg.transport != "plaintext" else None,
+            tls=tls,
             get_info=ldap3.NONE,
             connect_timeout=_CONNECT_TIMEOUT,
         ),
@@ -147,7 +154,8 @@ def _connect(cfg: DirectoryConfig, server: str, user: str, password: str) -> lda
         if cfg.transport == "starttls" and not conn.start_tls():
             raise Unreachable(f"{_url(cfg, server)}: StartTLS refused: {conn.last_error}")
     except (LDAPException, OSError) as exc:
-        raise Unreachable(f"{_url(cfg, server)}: {exc}") from exc
+        reason = tls.error if tls is not None and tls.error else str(exc)
+        raise Unreachable(f"{_url(cfg, server)}: {reason}") from exc
     return conn
 
 

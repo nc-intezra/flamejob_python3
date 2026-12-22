@@ -51,12 +51,17 @@ def test_keyspace_probe_keeps_what_changes_the_size() -> None:
 
 def test_status_and_exit_parsing() -> None:
     line = (
-        '{"status": 3, "progress": [50, 200], "recovered_hashes": [1, 2], '
+        '{"status": 5, "restore_point": 130, "progress": [50, 200], "recovered_hashes": [1, 2], '
         '"devices": [{"device_id": 1, "speed": 7}, {"device_id": 2, "speed": 5}]}'
     )
-    u = parse_status(line, uuid.uuid4())
+    t = RunnerTask(
+        task_id=uuid.uuid4(), hash_type=0, attack_mode=3, hash_file="h", primary="?d",
+        keyspace_offset=100, keyspace_len=50,
+    )
+    u = parse_status(line, t)
     assert u is not None and (u.progress, u.speed, u.recovered) == (0.25, 12, 1)
-    assert parse_status("Session..: x", uuid.uuid4()) is None
+    assert u.searched == 30 and u.state is TaskState.RUNNING
+    assert parse_status("Session..: x", t) is None
     assert exit_outcome(1, "") == (TaskState.DONE, None)
     assert exit_outcome(-9, "")[1] == "hashcat was terminated by signal 9; it printed nothing"
     assert "exit code -2" in (exit_outcome(4294967294, "x")[1] or "")
@@ -119,3 +124,21 @@ async def test_cancel_ends_the_stream(tmp_path: Path) -> None:
     while (u := await asyncio.wait_for(sink.get(), 10)) is not None:
         updates.append(u)
     assert all(u.state is TaskState.RUNNING for u in updates)
+
+
+@pytest.mark.postgres
+@needs_hashcat
+async def test_single_box_server(pg_dsn: str, tmp_path: Path) -> None:
+    """No agents: the control plane runs hashcat itself."""
+    from live import Live
+
+    async with Live(pg_dsn, tmp_path, runner="local", chunk_size=300) as s:
+        s.app.state.cfg.hashcat.binary = HASHCAT
+        plains = "\n".join(hashlib.md5(p.encode()).hexdigest() for p in ("az9", "nope"))  # noqa: S324
+        hashlist = await s.hashlist(plains.upper())
+        job = await s.job("?l?l?d", hashlist)
+        view = await s.wait(job, secs=60)
+        assert (view["state"], view["cracked"]) == ("exhausted", 1), await s.tasks(job)
+        assert (await s.ok("GET", f"/hashlists/{hashlist}/cracked"))[0]["plain"] == "az9"
+        # Neither the hashes nor the plaintext stay in the work directory.
+        assert list((tmp_path / "jobs").iterdir()) == []

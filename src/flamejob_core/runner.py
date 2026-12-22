@@ -46,6 +46,8 @@ class StatusUpdate(BaseModel):
     eta: datetime | None = None
     state: TaskState
     device_speeds: list[DeviceSpeed] = Field(default_factory=list)
+    # Keyspace units searched contiguously from the chunk's start, if known.
+    searched: int | None = None
     # Why the run failed, when state is FAILED and the cause is known.
     error: str | None = None
 

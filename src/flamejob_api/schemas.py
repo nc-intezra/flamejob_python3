@@ -529,7 +529,7 @@ class RerunResponse(BaseModel):
     # very large). ``None`` ⇒ indeterminate (custom charset / overflow).
     new_keyspace_preview: str | None = None
     provenance: str | None = None
-    warnings: list[str] = Field(default_factory=list)
+    warnings: list[str]
 
 
 class LineageEntry(BaseModel):
@@ -548,7 +548,7 @@ class LineageView(BaseModel):
     """A job first, then each ancestor; plus the jobs re-run directly from it."""
 
     job_id: UUID
-    ancestry: list[LineageEntry] = Field(default_factory=list)
+    ancestry: list[LineageEntry]
     children: list[LineageEntry] = Field(default_factory=list)
 
 

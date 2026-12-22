@@ -49,6 +49,10 @@ class Claims(BaseModel):
     iat: int
 
 
+def _label(cap: Capability) -> str:
+    return cap.value.title().replace("_", "")  # e.g. SubmitJobs, as the Rust server says
+
+
 @dataclass
 class AuthUser:
     id: UUID
@@ -57,11 +61,11 @@ class AuthUser:
 
     def require(self, cap: Capability) -> None:
         if not roles_have(self.roles, cap):
-            raise PermissionError(f"missing capability {cap.name}")
+            raise PermissionError(f"missing capability {_label(cap)}")
 
     def require_any(self, caps: list[Capability]) -> None:
         if not any(roles_have(self.roles, c) for c in caps):
-            raise PermissionError(f"missing any of capabilities {[c.name for c in caps]}")
+            raise PermissionError(f"missing any of capabilities [{', '.join(map(_label, caps))}]")
 
 
 def issue_token(
