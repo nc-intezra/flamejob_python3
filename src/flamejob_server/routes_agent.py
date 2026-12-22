@@ -338,8 +338,9 @@ async def agent_stream(ws: WebSocket) -> None:
                 hello.instance_token,
             )
 
-    await ws.send_text(Welcome(agent_id=agent_id).model_dump_json())
     sendq: asyncio.Queue[ServerMsg] = asyncio.Queue(maxsize=64)
+    # Through the queue: an agent that is already gone must still be marked offline below.
+    sendq.put_nowait(Welcome(agent_id=agent_id))
     await hub.register(agent_id, hello.name, sendq)
     _log.info("agent %s connected (%s)", hello.name, hello.os or "unknown os")
     writer = asyncio.create_task(_writer(ws, sendq))

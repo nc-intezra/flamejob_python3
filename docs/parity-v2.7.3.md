@@ -18,6 +18,7 @@ Each was reproduced with the released binary, except where marked *(from the cod
 | `--increment` always fails ("--skip/--limit is not supported"), including *extend with increment* | runs as one chunk |
 | Custom charsets (`-1` … `-4`) fail: the size probe drops them | passed to the probe |
 | Preempting a job restarts its running chunks from the beginning | continues where the chunk was searched up to ¹ |
+| If the server stops while a job is being sized (`assigned`), or while a preempted job's chunks are stopping, the job hangs in that state for good | picked up when the next server starts |
 | An AD user whose login name matches a local account takes that account over, `superadmin` included (fixed after the release, PR #82) | refused; accounts match by SID |
 | Signing in under a second AD name (UPN, other case) is a 500 (also PR #82) | same account |
 | `/docs` needs internet access (fixed after the release, PR #81) | bundled |

@@ -8,13 +8,19 @@ failing the job.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from pathlib import Path
+from typing import Any
 
+import asyncpg
 import pytest
+import websockets
 
+from flamejob_server import routes_agent
 from flamejob_server.config import CloudCfg, CloudPoolCfg
-from live import HASH, Live, MockAgent, searched
+from flamejob_server.scheduler import Scheduler
+from live import HASH, Live, MockAgent, enroll, searched
 
 pytestmark = pytest.mark.postgres
 
@@ -260,3 +266,71 @@ async def test_sensitive_hashlist_never_reaches_rented_hardware(
         async with MockAgent(s, "ours") as ours:
             await s.wait(job, "exhausted")
             assert ours.runs and not rented.runs and not correlated.runs
+
+
+async def test_agent_gone_before_the_welcome_ends_up_offline(
+    pg_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    look_up = routes_agent._agent_for_cert
+
+    async def slowly(*args: Any) -> Any:
+        await asyncio.sleep(0.2)
+        return await look_up(*args)
+
+    monkeypatch.setattr(routes_agent, "_agent_for_cert", slowly)
+    async with Live(pg_dsn, tmp_path) as s:
+        _, cert = await enroll(s, "brief")
+        ws = await websockets.connect(s.url.replace("http", "ws") + "/agent/stream")
+        await ws.send(json.dumps({"type": "hello", "name": "brief", "cert_pem": cert}))
+        ws.transport.abort()
+        await asyncio.sleep(0.6)
+        assert await s.pg.fetchval("SELECT status FROM agents") == "offline"
+
+
+async def test_paused_chunk_never_shows_a_position_with_gaps(
+    pg_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hashcat's progress adds up over devices. A paused row holding it, even for a moment,
+    would let a resume skip what no device has searched."""
+    seen: list[tuple[str, float]] = []
+    run = Scheduler._exec
+
+    async def watched(self: Scheduler, sql: str, *args: object) -> str:
+        done = await run(self, sql, *args)
+        for r in await self._rows("SELECT state::text AS s, progress FROM tasks"):
+            if r["s"] == "paused":
+                seen.append((r["s"], r["progress"]))
+        return done
+
+    monkeypatch.setattr(Scheduler, "_exec", watched)
+    async with (
+        Live(pg_dsn, tmp_path) as s,
+        MockAgent(s, "a", 10_000, 2000, gap_free=False) as a,
+    ):
+        job = await s.job()
+        while not a.runs or a.runs[-1][1] < 200:
+            await asyncio.sleep(0.02)
+        await s.ok("POST", f"/jobs/{job}/preempt", json={"mode": "requeue", "force": True})
+        await s.wait(job, "exhausted", secs=30)
+    assert seen and all(p == 0 for _, p in seen)
+
+
+@pytest.mark.parametrize("left", ["assigned", "preempted"])
+async def test_new_leader_picks_up_half_done_transitions(
+    pg_dsn: str, tmp_path: Path, left: str
+) -> None:
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, "a", 10_000, 2000) as a:
+        job = await s.job()
+        while not a.runs:
+            await asyncio.sleep(0.02)
+    # What a server killed at the wrong moment leaves behind.
+    c = await asyncpg.connect(pg_dsn)
+    if left == "assigned":
+        await c.execute("UPDATE jobs SET state = 'assigned'")
+    else:
+        await c.execute("UPDATE jobs SET state = 'paused', preempt_state = 'requeued'")
+        await c.execute("UPDATE tasks SET state = 'running', progress = 0.7")
+    await c.close()
+    async with Live(pg_dsn, tmp_path) as s, MockAgent(s, "b", 10_000, 50_000) as b:
+        await s.wait(job, "exhausted")
+        assert searched([b], 10_000)[0] == 1.0

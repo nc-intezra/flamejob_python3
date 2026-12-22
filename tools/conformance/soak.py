@@ -6,7 +6,9 @@
 A real server and simulated agents. The run kills agents, preempts and pauses jobs, makes
 chunks fail or look like stragglers, and restarts the server twice. Every range an agent
 searched is recorded, so a job reported ``exhausted`` with ground missing is caught.
-Takes about two minutes. Failed chunks may legitimately end a job in ``error``.
+``--slow-db 10`` delays each of the scheduler's
+database calls by about 10 ms, at random, which brings out ordering mistakes.
+Takes two to five minutes. Failed chunks may legitimately end a job in ``error``.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 import asyncpg  # noqa: E402
 
 from flamejob_db import apply, create_pool  # noqa: E402
+from flamejob_server.scheduler import Scheduler  # noqa: E402
 from helpers import swap_db  # noqa: E402
 from live import Live, MockAgent  # noqa: E402
 
@@ -46,6 +49,20 @@ class Recorder(MockAgent):
         before = len(self.runs)
         await super()._run(task)
         self.searched[task["hashes"][0]] += [(at, at + n) for at, n in self.runs[before:]]
+
+
+def slow_database(ms: float) -> None:
+    def delayed(call: Any) -> Any:
+        async def run(self: Scheduler, *args: Any) -> Any:
+            await asyncio.sleep(random.random() * ms / 1000)
+            result = await call(self, *args)
+            await asyncio.sleep(random.random() * ms / 1000)
+            return result
+
+        return run
+
+    for name in ("_rows", "_exec", "_val"):
+        setattr(Scheduler, name, delayed(getattr(Scheduler, name)))
 
 
 def covered(ranges: list[tuple[int, int]]) -> int:
@@ -109,13 +126,15 @@ async def soak(pg: str, seed: int) -> int:
                     for i in range(JOBS):
                         digest = f"{i:032x}"
                         jobs[await s.job(hashlist=await s.hashlist(digest))] = digest
-                stop = time.monotonic() + (25 if phase < 2 else 120)
+                stop, work = time.monotonic() + 25, 0
                 while time.monotonic() < stop:
                     await asyncio.sleep(rnd.uniform(0.1, 0.5))
                     if phase < 2:
                         await disturb(s, rnd, agents, spawn)
                     elif all(j["state"] in FINISHED for j in await s.ok("GET", "/jobs")):
                         break
+                    elif (now := sum(len(r) for r in Recorder.searched.values())) > work:
+                        stop, work = time.monotonic() + 25, now  # until nothing moves
                 for agent in agents:
                     await agent.close()
                 await asyncio.sleep(0.1)
@@ -139,5 +158,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--pg", required=True, help="a role that may create databases")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--slow-db", type=float, default=0, metavar="MS")
     args = ap.parse_args()
+    if args.slow_db:
+        slow_database(args.slow_db)
     sys.exit(1 if asyncio.run(soak(args.pg, args.seed)) else 0)

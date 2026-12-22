@@ -204,6 +204,7 @@ class Scheduler:
         self._retired: set[UUID] = set()  # overlap losers whose stream is still closing
         self._consumers: set[asyncio.Task[None]] = set()
         self._run_task: asyncio.Task[None] | None = None
+        self._recovered = False
 
     # ---- lifecycle ----
 
@@ -234,6 +235,9 @@ class Scheduler:
                 await asyncio.wait_for(self._hub.wake.wait(), _TICK_SECS)
 
     async def tick(self) -> None:
+        if not self._recovered:
+            await self._recover()
+            self._recovered = True
         for job_id in self._inflight_jobs():
             if await self._job_state(job_id) in ("cancelled", "paused"):
                 await self._cancel_inflight_for(job_id)
@@ -264,6 +268,16 @@ class Scheduler:
 
     # ---- restart recovery + preemption handoff ----
 
+    async def _recover(self) -> None:
+        """Settle what the previous leader left half done; nothing is in flight yet."""
+        await self._exec("UPDATE jobs SET state = 'queued' WHERE state = 'assigned'")
+        # Chunks that were being stopped. How far they got is unknown, so nothing is
+        # skipped. Left as 'running', a preempted job would wait for them forever.
+        await self._exec(
+            "UPDATE tasks t SET state = 'paused', progress = 0, updated_at = now() "
+            "FROM jobs j WHERE j.id = t.job_id AND j.state = 'paused' AND t.state = 'running'"
+        )
+
     async def _requeue_orphaned_running(self) -> None:
         """Re-queue running jobs whose in-memory inputs are gone (a restart mid-job)."""
         for r in await self._rows(
@@ -287,8 +301,8 @@ class Scheduler:
         )
         for row in rows:
             job_id = row["id"]
-            if self._inflight_count_for(job_id) > 0:
-                continue  # still stopping; wait a tick
+            if self._unsettled(job_id):
+                continue  # still stopping, or recording how far it got; wait a tick
             try:
                 # Before the split: a job that can't be sized yet stays untouched.
                 inputs = await self._prepare_inputs(
@@ -354,9 +368,12 @@ class Scheduler:
         async with self._pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
                 "SELECT id, hashlist_id, attack_mode, config FROM jobs "
-                "WHERE state = 'queued' "
+                "WHERE state = 'queued' AND NOT id = ANY($1::uuid[]) "
                 "ORDER BY COALESCE(priority_override, priority), created_at "
-                "FOR UPDATE SKIP LOCKED LIMIT 1"
+                "FOR UPDATE SKIP LOCKED LIMIT 1",
+                # Resumed before its stopped chunks have ended: those would be counted
+                # against the new run.
+                list({*self._inflight.values(), *self._settling.values()}),
             )
             if row is None:
                 return False
@@ -489,8 +506,10 @@ class Scheduler:
             await self._fill_local()
 
     def _inflight_by_job(self) -> dict[UUID, int]:
+        # A chunk counts until its end is recorded, or a job limited to one chunk at a
+        # time would briefly show two.
         counts: dict[UUID, int] = {}
-        for job_id in self._inflight.values():
+        for job_id in (self._settling | self._inflight).values():
             counts[job_id] = counts.get(job_id, 0) + 1
         return counts
 
@@ -772,14 +791,14 @@ class Scheduler:
             try:
                 error = u.error or error
                 last = u.state
-                if task_id in self._retired:
-                    continue
+                if u.searched is not None:
+                    self._searched[task_id] = max(u.searched, self._searched.get(task_id, 0))
+                if task_id in self._retired or sink.qsize() > 1:
+                    continue  # with a slow database, skip to the newest update
                 # Progress only moves forward: the closing frame of a stopped chunk
                 # carries 0.
                 progress = max(u.progress, self._progress.get(task_id, (0.0, 0))[0])
                 self._progress[task_id] = (progress, u.speed)
-                if u.searched is not None:
-                    self._searched[task_id] = max(u.searched, self._searched.get(task_id, 0))
                 await self._exec(
                     # Not the state: a chunk ends when _finalize_chunk says so.
                     "UPDATE tasks SET progress = $1, speed = $2, updated_at = now() "
@@ -891,15 +910,18 @@ class Scheduler:
                 end = "failed"
             else:
                 end = "done" if last is TaskState.DONE else "failed"
-            await self._set_task(task_id, end)
             if end == "paused":
-                # What a handoff may skip. Unknown (a Rust agent) counts as nothing.
+                # What a handoff may skip. Unknown (a Rust agent) counts as nothing. One
+                # statement: a paused row must never show hashcat's own progress figure,
+                # which has gaps.
                 await self._exec(
-                    "UPDATE tasks SET progress = $2::float8 / GREATEST(keyspace_len, 1) "
-                    "WHERE id = $1",
+                    "UPDATE tasks SET state = 'paused', updated_at = now(), "
+                    "progress = $2::float8 / GREATEST(keyspace_len, 1) WHERE id = $1",
                     task_id,
                     searched,
                 )
+            else:
+                await self._set_task(task_id, end)
             if self._inflight_count_for(job_id) == 0:
                 self._inputs.pop(job_id, None)
             return
